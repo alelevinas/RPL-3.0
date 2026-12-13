@@ -26,15 +26,17 @@ class MQSender:
 
 
 def get_mq_sender():
+    # Only creating the sender is guarded: wrapping the yield too would turn any error raised
+    # while handling the request into a misleading "queue unavailable" 503.
     try:
         mq_sender = MQSender()
-        yield mq_sender
     except Exception as e:
         logging.error(f"Failed to connect to MQ via Celery: {e}")
         raise HTTPException(
-            status_code=status.HTTP_503_SERVICE_UNAVAILABLE, 
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail="Message Queue service is currently unavailable. Wait a few seconds and try again."
         )
+    yield mq_sender
 
 
 MQSenderDependency = Annotated[MQSender, Depends(get_mq_sender)]

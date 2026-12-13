@@ -10,7 +10,7 @@ from sqlalchemy import ForeignKey
 
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
-from .base_model import Base, BigInt, AutoDateTime, IntPK, Str
+from .base_model import Base, BigInt, AutoDateTime, IntPK, Str, TextStr
 
 
 class ActivitySubmission(Base):
@@ -22,7 +22,7 @@ class ActivitySubmission(Base):
     user_id: Mapped[BigInt]
     solution_rplfile_id: Mapped[BigInt] = mapped_column(ForeignKey("rpl_files.id"))
     status: Mapped[Str]
-    ai_hint: Mapped[Optional[Str]]
+    ai_hint: Mapped[Optional[TextStr]]  # joined pattern hints plus a free-text AI hint
     date_created: Mapped[AutoDateTime]
     last_updated: Mapped[AutoDateTime]
 

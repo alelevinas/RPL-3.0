@@ -155,7 +155,9 @@ class SubmissionsRepository(BaseRepository):
     ) -> dict[str, bytes]:
         starting_files_metadata = extracted_starting_files.get("files_metadata")
         if not starting_files_metadata:
-            return tar_utils.compress_uploadfiles_to_tar_gz(submission_uploadfiles)
+            # No per-file permissions to apply: keep the student's files as they are. (This used to
+            # return them already compressed, which the caller then failed to compress again.)
+            return tar_utils.get_raw_files_from_uploadfiles(submission_uploadfiles)
         starting_files_metadata: dict[str, str] = json.loads(starting_files_metadata)
         files_to_compress = {}
         for uploadfile in submission_uploadfiles:
