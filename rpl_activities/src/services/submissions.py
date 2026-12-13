@@ -1,7 +1,9 @@
+import asyncio
 import json
 import logging
 import time
-from typing import Generator, Union
+from typing import AsyncGenerator, Union
+from starlette.concurrency import run_in_threadpool
 from fastapi import HTTPException, status
 from rpl_activities.src.deps.auth import CurrentCourseUser, CurrentMainUser, StudentCourseUser
 from rpl_activities.src.deps.mq_sender import MQSender
@@ -22,6 +24,24 @@ from rpl_activities.src.repositories.models import aux_models
 from rpl_activities.src.services.activities import ActivitiesService
 from rpl_activities.src.services.ai_hints import AIHintsService
 from rpl_activities.src.shared.mistake_matcher import MistakeMatcher
+
+
+STREAM_POLL_INTERVAL_SECONDS = 0.5
+STREAM_MAX_SECONDS = 90
+STREAM_HEARTBEAT_SECONDS = 15
+
+TERMINAL_SUBMISSION_STATUSES = {
+    aux_models.SubmissionStatus.SUCCESS,
+    aux_models.SubmissionStatus.FAILURE,
+    aux_models.SubmissionStatus.BUILD_ERROR,
+    aux_models.SubmissionStatus.RUNTIME_ERROR,
+    aux_models.SubmissionStatus.TIME_OUT,
+}
+
+
+async def _stream_sleep(seconds: float):
+    # Module-level so tests can replace it without patching asyncio globally.
+    await asyncio.sleep(seconds)
 
 
 class SubmissionsService:
@@ -111,6 +131,24 @@ class SubmissionsService:
             )
         return submission
 
+    def __verify_and_get_submission_visible_to(
+        self, course_id: int, submission_id: int, current_course_user: CurrentCourseUser
+    ) -> ActivitySubmission:
+        """The submission must belong to an activity of this course, and the user must be
+        its author or someone who manages the course's activities."""
+        submission = self.__verify_and_get_submission(submission_id)
+        if submission.activity.course_id != course_id:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND, detail=f"Submission with id {submission_id} not found."
+            )
+        is_author = submission.user_id == current_course_user.user_id
+        if not is_author and not current_course_user.has_authority("activity_manage"):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="You do not have permission to see this submission",
+            )
+        return submission
+
     def __set_submission_status_according_to_tests_exec_log(
         self,
         submission: ActivitySubmission,
@@ -193,10 +231,10 @@ class SubmissionsService:
         return AllFinalSubmissionsResponseDTO(submission_rplfile_ids=submission_rplfile_ids)
 
     def get_submission_execution_result(
-        self, submission_id: int, current_course_user: CurrentCourseUser
+        self, course_id: int, submission_id: int, current_course_user: CurrentCourseUser
     ) -> SubmissionResultResponseDTO:
         self.activities_service.verify_permission_to_submit(current_course_user)
-        submission = self.__verify_and_get_submission(submission_id)
+        submission = self.__verify_and_get_submission_visible_to(course_id, submission_id, current_course_user)
         if submission.status in [
             aux_models.SubmissionStatus.PENDING,
             aux_models.SubmissionStatus.ENQUEUED,
@@ -304,35 +342,50 @@ class SubmissionsService:
                     self.submissions_repo.update_submission_ai_hint(submission, final_hint)
 
     def stream_submission_status(
-        self, submission_id: int, current_course_user: CurrentCourseUser
-    ) -> Generator[str, None, None]:
+        self, course_id: int, submission_id: int, current_course_user: CurrentCourseUser
+    ) -> AsyncGenerator[str, None]:
+        # Checked before the stream starts, so a refusal is a normal 403/404 response.
         self.activities_service.verify_permission_to_submit(current_course_user)
+        self.__verify_and_get_submission_visible_to(course_id, submission_id, current_course_user)
+        db_session = self.submissions_repo.db_session
 
-        TERMINAL = {
-            aux_models.SubmissionStatus.SUCCESS,
-            aux_models.SubmissionStatus.FAILURE,
-            aux_models.SubmissionStatus.BUILD_ERROR,
-            aux_models.SubmissionStatus.RUNTIME_ERROR,
-            aux_models.SubmissionStatus.TIME_OUT,
-        }
+        def read_submission():
+            # End the previous transaction first: MySQL's REPEATABLE READ would otherwise keep
+            # showing the snapshot from the first read and never see the runner's update.
+            # Ending it also gives the pooled connection back while the stream waits.
+            db_session.rollback()
+            submission = self.submissions_repo.get_by_id(submission_id)
+            if submission is None:
+                return None, None
+            if submission.status in TERMINAL_SUBMISSION_STATUSES:
+                return submission.status, self.__build_submission_result_response(submission).model_dump_json()
+            return submission.status, None
 
-        def generate() -> Generator[str, None, None]:
+        async def generate() -> AsyncGenerator[str, None]:
             last_status = None
-            for _ in range(180):  # 90s max at 0.5s intervals
-                submission = self.submissions_repo.get_by_id(submission_id)
-                if not submission:
-                    yield f"event: error\ndata: {json.dumps({'detail': 'Submission not found'})}\n\n"
-                    return
-                current_status = submission.status
-                if current_status != last_status:
-                    last_status = current_status
-                    yield f"event: status\ndata: {json.dumps({'status': current_status})}\n\n"
-                if current_status in TERMINAL:
-                    result = self.__build_submission_result_response(submission)
-                    yield f"event: result\ndata: {result.model_dump_json()}\n\n"
-                    return
-                time.sleep(0.5)
-            yield f"event: timeout\ndata: {json.dumps({'detail': 'Timed out waiting for result'})}\n\n"
+            started = time.monotonic()
+            last_sent = started
+            try:
+                while time.monotonic() - started < STREAM_MAX_SECONDS:
+                    current_status, result_json = await run_in_threadpool(read_submission)
+                    if current_status is None:
+                        yield f"event: error\ndata: {json.dumps({'detail': 'Submission not found'})}\n\n"
+                        return
+                    if current_status != last_status:
+                        last_status = current_status
+                        last_sent = time.monotonic()
+                        yield f"event: status\ndata: {json.dumps({'status': current_status})}\n\n"
+                    if result_json is not None:
+                        yield f"event: result\ndata: {result_json}\n\n"
+                        return
+                    if time.monotonic() - last_sent >= STREAM_HEARTBEAT_SECONDS:
+                        # SSE comment line: keeps proxies (nginx cuts idle reads at 60s) from closing it.
+                        last_sent = time.monotonic()
+                        yield ": keep-alive\n\n"
+                    await _stream_sleep(STREAM_POLL_INTERVAL_SECONDS)
+                yield f"event: timeout\ndata: {json.dumps({'detail': 'Timed out waiting for result'})}\n\n"
+            finally:
+                await run_in_threadpool(db_session.close)
 
         return generate()
 

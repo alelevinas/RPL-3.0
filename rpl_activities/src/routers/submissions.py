@@ -96,7 +96,7 @@ def stream_submission_status(
     db: DBSessionDependency,
 ):
     return StreamingResponse(
-        SubmissionsService(db).stream_submission_status(submission_id, current_course_user),
+        SubmissionsService(db).stream_submission_status(course_id, submission_id, current_course_user),
         media_type="text/event-stream",
         headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
     )
@@ -109,7 +109,7 @@ def get_submission_execution_result(
     current_course_user: CurrentCourseUserDependency, 
     db: DBSessionDependency
 ):
-    return SubmissionsService(db).get_submission_execution_result(submission_id, current_course_user)
+    return SubmissionsService(db).get_submission_execution_result(course_id, submission_id, current_course_user)
 
 
 @router.get(
