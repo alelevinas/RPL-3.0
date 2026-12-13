@@ -1,3 +1,4 @@
+import os
 from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 import logging
@@ -45,17 +46,17 @@ from rpl_users.tests.conftest import (
     base_roles_fixture,
 )
 
-# DB_URL = "mysql+pymysql://test_user:test_password@testing_db:3306/test_rpl_activities"
-DB_URL = "sqlite:///:memory:"
+# SQLite by default. Set RPL_ACTIVITIES_TEST_DB_URL to run against MySQL, which production uses
+# (e.g. mysql+pymysql://root:pw@127.0.0.1:3306/test_rpl_activities); see TESTING.md.
+DB_URL = os.environ.get("RPL_ACTIVITIES_TEST_DB_URL", "sqlite:///:memory:")
 
 
 @pytest.fixture(name="activities_api_dbsession", scope="function")
 def activities_api_dbsession_fixture():
-    engine = create_engine(
-        DB_URL,
-        connect_args={"check_same_thread": False}, # Use if sqlite is active
-        poolclass=StaticPool,
-    )
+    if DB_URL.startswith("sqlite"):
+        engine = create_engine(DB_URL, connect_args={"check_same_thread": False}, poolclass=StaticPool)
+    else:
+        engine = create_engine(DB_URL)
     Base.metadata.create_all(engine)
     logging.debug("[tests:conftest] DB tables: %s", Base.metadata.tables.keys())
     TestingSessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)

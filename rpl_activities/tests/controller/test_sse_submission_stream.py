@@ -1,5 +1,6 @@
 import json
-from unittest.mock import patch
+from datetime import datetime, timezone
+from unittest.mock import AsyncMock, patch
 
 from fastapi import status
 from fastapi.testclient import TestClient
@@ -77,8 +78,8 @@ def test_stream_for_terminal_submission_closes_without_sleeping(
     admin_auth_headers: dict[str, str],
 ):
     """A submission already in a terminal state should stream and close in a
-    single iteration — no time.sleep calls."""
-    with patch("rpl_activities.src.services.submissions.time.sleep") as mock_sleep:
+    single iteration — no sleeping."""
+    with patch("rpl_activities.src.services.submissions._stream_sleep", new_callable=AsyncMock) as mock_sleep:
         response = activities_api_client.get(
             _stream_url(example_failed_submission.activity.course_id, example_failed_submission.id),
             headers=admin_auth_headers,
@@ -102,7 +103,7 @@ def test_stream_for_terminal_submission_closes_without_sleeping(
 # ─── Non-existent submission ──────────────────────────────────────────────────
 
 
-def test_stream_for_nonexistent_submission_returns_error_event(
+def test_stream_for_nonexistent_submission_returns_404(
     activities_api_client: TestClient,
     example_activity: Activity,
     admin_auth_headers: dict[str, str],
@@ -112,10 +113,80 @@ def test_stream_for_nonexistent_submission_returns_error_event(
         headers=admin_auth_headers,
     )
 
+    assert response.status_code == status.HTTP_404_NOT_FOUND
+
+
+# ─── Who can watch a submission ───────────────────────────────────────────────
+
+
+def test_student_can_stream_own_submission(
+    activities_api_client: TestClient,
+    course_with_teacher_as_admin_user_and_student_user,
+    example_unit_test_suite: UnitTestSuite,
+    example_failed_submission: ActivitySubmission,
+    regular_auth_headers: dict[str, str],
+):
+    response = activities_api_client.get(
+        _stream_url(example_failed_submission.activity.course_id, example_failed_submission.id),
+        headers=regular_auth_headers,
+    )
+
     assert response.status_code == status.HTTP_200_OK
-    events = _parse_sse(response.text)
-    assert len(events) == 1
-    assert events[0]["event"] == "error"
+    assert [e["event"] for e in _parse_sse(response.text)] == ["status", "result"]
+
+
+def test_student_cannot_stream_another_students_submission(
+    activities_api_client: TestClient,
+    activities_api_dbsession: Session,
+    course_with_teacher_as_admin_user_and_student_user,
+    example_unit_test_suite: UnitTestSuite,
+    example_failed_submission: ActivitySubmission,
+    regular_auth_headers: dict[str, str],
+):
+    others = ActivitySubmission(
+        id=500,
+        is_final_solution=False,
+        activity_id=example_failed_submission.activity_id,
+        user_id=example_failed_submission.user_id + 100,
+        solution_rplfile_id=example_failed_submission.solution_rplfile_id,
+        status=aux_models.SubmissionStatus.FAILURE,
+        date_created=datetime.now(timezone.utc),
+        last_updated=datetime.now(timezone.utc),
+    )
+    activities_api_dbsession.add(others)
+    activities_api_dbsession.commit()
+
+    response = activities_api_client.get(
+        _stream_url(example_failed_submission.activity.course_id, others.id),
+        headers=regular_auth_headers,
+    )
+    assert response.status_code == status.HTTP_403_FORBIDDEN
+
+    result = activities_api_client.get(
+        f"/api/v3/courses/{example_failed_submission.activity.course_id}/submissions/{others.id}/result",
+        headers=regular_auth_headers,
+    )
+    assert result.status_code == status.HTTP_403_FORBIDDEN
+
+
+def test_cannot_stream_submission_through_another_course(
+    activities_api_client: TestClient,
+    activities_api_dbsession: Session,
+    example_unit_test_suite: UnitTestSuite,
+    example_failed_submission: ActivitySubmission,
+    admin_auth_headers: dict[str, str],
+):
+    """A teacher of course 1 must not reach a submission of another course through course 1's URL."""
+    example_failed_submission.activity.course_id = 2
+    activities_api_dbsession.commit()
+
+    response = activities_api_client.get(_stream_url(1, example_failed_submission.id), headers=admin_auth_headers)
+    assert response.status_code == status.HTTP_404_NOT_FOUND
+
+    result = activities_api_client.get(
+        f"/api/v3/courses/1/submissions/{example_failed_submission.id}/result", headers=admin_auth_headers
+    )
+    assert result.status_code == status.HTTP_404_NOT_FOUND
 
 
 # ─── Status transitions ───────────────────────────────────────────────────────
@@ -142,7 +213,7 @@ def test_stream_emits_status_events_as_submission_progresses(
             example_submission.status = aux_models.SubmissionStatus.SUCCESS
             activities_api_dbsession.commit()
 
-    with patch("rpl_activities.src.services.submissions.time.sleep", side_effect=advance_status):
+    with patch("rpl_activities.src.services.submissions._stream_sleep", new_callable=AsyncMock, side_effect=advance_status):
         response = activities_api_client.get(
             _stream_url(example_submission.activity.course_id, example_submission.id),
             headers=admin_auth_headers,
@@ -182,7 +253,7 @@ def test_stream_does_not_repeat_unchanged_status(
             example_submission.status = aux_models.SubmissionStatus.SUCCESS
             activities_api_dbsession.commit()
 
-    with patch("rpl_activities.src.services.submissions.time.sleep", side_effect=advance_status):
+    with patch("rpl_activities.src.services.submissions._stream_sleep", new_callable=AsyncMock, side_effect=advance_status):
         response = activities_api_client.get(
             _stream_url(example_submission.activity.course_id, example_submission.id),
             headers=admin_auth_headers,
@@ -195,3 +266,47 @@ def test_stream_does_not_repeat_unchanged_status(
     # PENDING should only appear once despite two polls with that status
     assert emitted_statuses.count(aux_models.SubmissionStatus.PENDING) == 1
     assert aux_models.SubmissionStatus.SUCCESS in emitted_statuses
+
+
+def test_stream_sees_status_committed_by_another_connection(
+    activities_api_client: TestClient,
+    activities_api_dbsession: Session,
+    example_unit_test_suite: UnitTestSuite,
+    example_submission: ActivitySubmission,
+    admin_auth_headers: dict[str, str],
+):
+    """The runner reports results through another request, so another DB connection.
+    On MySQL (REPEATABLE READ) a stream that keeps one transaction open never sees that
+    commit and ends in 'timeout'. Run with RPL_ACTIVITIES_TEST_DB_URL pointing at MySQL
+    to exercise this; on SQLite all sessions share one connection."""
+    submission_id = example_submission.id
+    runner_session = Session(bind=activities_api_dbsession.get_bind())
+    polls = 0
+
+    def runner_reports_success(_seconds):
+        nonlocal polls
+        polls += 1
+        if polls == 1:
+            runner_session.execute(
+                ActivitySubmission.__table__.update()
+                .where(ActivitySubmission.id == submission_id)
+                .values(status=aux_models.SubmissionStatus.SUCCESS)
+            )
+            runner_session.commit()
+
+    try:
+        with patch(
+            "rpl_activities.src.services.submissions._stream_sleep",
+            new_callable=AsyncMock,
+            side_effect=runner_reports_success,
+        ):
+            response = activities_api_client.get(
+                _stream_url(example_submission.activity.course_id, submission_id),
+                headers=admin_auth_headers,
+            )
+    finally:
+        runner_session.close()
+
+    events = _parse_sse(response.text)
+    assert [e["event"] for e in events] == ["status", "status", "result"], events
+    assert events[-1]["data"]["submission_status"] == aux_models.SubmissionStatus.SUCCESS
