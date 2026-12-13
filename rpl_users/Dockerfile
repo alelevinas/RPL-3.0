@@ -8,7 +8,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     build-essential \
     && rm -rf /var/lib/apt/lists/*
 
-COPY base_requirements.txt extra_requirements.txt ./
+COPY base_requirements.txt ./
+COPY rpl_users/extra_requirements.txt ./
 RUN pip install --user --no-cache-dir -r base_requirements.txt -r extra_requirements.txt
 
 # Final stage
@@ -23,6 +24,7 @@ ENV PATH=/root/.local/bin:$PATH
 # Copy source code
 COPY ./rpl_users/src /rpl_users/src
 COPY ./rpl_users/__init__.py /rpl_users/__init__.py
+COPY ./shared /shared
 
 ENV PYTHONUNBUFFERED=1
 

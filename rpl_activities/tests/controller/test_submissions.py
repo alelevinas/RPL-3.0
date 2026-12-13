@@ -107,3 +107,86 @@ def test_create_submission(
     assert "INTEGRATION_TEST_FAILED" not in subm_rplfile_data["tiempo.h"]
     assert subm_rplfile_data["tiempo.h"] == act_rplfile_data["tiempo.h"]
     assert subm_rplfile_data["main.c"] == act_rplfile_data["main.c"]
+
+
+def test_create_submission_when_starting_files_have_no_metadata(
+    activities_api_client: TestClient,
+    activities_api_dbsession,
+    example_unit_test_suite: UnitTestSuite,
+    example_activity: Activity,
+    admin_auth_headers: dict[str, str],
+):
+    """Starting files without a files_metadata entry (e.g. created by scripts) used to make every
+    submission fail, reported as a 503 "queue unavailable"."""
+    import io
+    import tarfile
+    from rpl_activities.src.repositories.models.rpl_file import RPLFile
+    from rpl_activities.src.repositories.models import aux_models
+
+    buffer = io.BytesIO()
+    with tarfile.open(fileobj=buffer, mode="w:gz") as tar:
+        content = b"int main(void) { return 0; }\n"
+        info = tarfile.TarInfo(name="main.c")
+        info.size = len(content)
+        tar.addfile(info, io.BytesIO(content))
+    bare = RPLFile(id=40, file_name="bare.tar.gz", file_type=aux_models.RPLFileType.GZIP, data=buffer.getvalue())
+    activities_api_dbsession.add(bare)
+    example_activity.starting_rplfile_id = bare.id
+    activities_api_dbsession.commit()
+
+    response = activities_api_client.post(
+        f"/api/v3/courses/{example_activity.course_id}/activities/{example_activity.id}/submissions",
+        files=[("submission_files", ("main.c", b"int main(void) { return 1; }\n", "text/plain"))],
+        headers=admin_auth_headers,
+    )
+    assert response.status_code == status.HTTP_201_CREATED, response.text
+
+    stored = activities_api_client.get(
+        f"/api/v3/courses/{example_activity.course_id}/extractedRPLFile/{response.json()['submission_rplfile_id']}",
+        headers=admin_auth_headers,
+    )
+    assert stored.status_code == status.HTTP_200_OK
+    assert "return 1;" in stored.text
+
+
+def test_saving_a_failed_result_succeeds_and_stores_a_hint(
+    activities_api_client: TestClient,
+    activities_api_dbsession,
+    example_unit_test_suite: UnitTestSuite,
+    example_submission,
+    admin_auth_headers: dict[str, str],
+):
+    """A failed result used to make the endpoint 500 in the hint step (the runner sends no exit
+    code), after the result was already saved, so the runner retried and ran it again."""
+    from rpl_activities.src.repositories.models.common_mistakes import CommonMistake
+
+    activities_api_dbsession.add(
+        CommonMistake(language=example_submission.activity.language, pattern="expected ';'",
+                      exit_code=None, hint="Check for a missing semicolon.", category="syntax")
+    )
+    activities_api_dbsession.commit()
+
+    response = activities_api_client.post(
+        f"/api/v3/submissions/{example_submission.id}/execLog",
+        json={
+            "tests_execution_result_status": "ERROR",
+            "tests_execution_stage": "BUILD",
+            "tests_execution_exit_message": "Error en Building. Codigo Error 2",
+            "tests_execution_stderr": "main.c:1:26: error: expected ';' before '}' token",
+            "tests_execution_stdout": "",
+        },
+        headers=admin_auth_headers,  # any bearer token: runner auth is overridden in tests
+    )
+    assert response.status_code == status.HTTP_201_CREATED, response.text
+    activities_api_dbsession.refresh(example_submission)
+    assert example_submission.status == "BUILD_ERROR"
+    assert example_submission.ai_hint == "Check for a missing semicolon."
+
+
+def test_error_responses_carry_their_own_timestamp():
+    import time
+    from shared.dtos import ErrorResponseDTO
+
+    first = ErrorResponseDTO(detail="a").timestamp
+    time.sleep(0.01)
+    assert ErrorResponseDTO(detail="b").timestamp > first

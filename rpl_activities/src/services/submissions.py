@@ -309,7 +309,15 @@ class SubmissionsService:
                 submission, new_execution_log_data, passed_all_tests
             )
 
-        # AI and Common Mistake Hint Generation
+        # AI and Common Mistake Hint Generation. Best effort: the result above is already saved, and
+        # an error here used to fail the whole request, so the runner retried and ran the
+        # submission again, storing duplicate execution logs.
+        try:
+            self.__generate_hints_for_failed_submission(submission, new_execution_log_data)
+        except Exception:
+            logging.exception(f"Could not generate hints for submission {submission.id}")
+
+    def __generate_hints_for_failed_submission(self, submission, new_execution_log_data) -> None:
         if submission.status != aux_models.SubmissionStatus.SUCCESS:
             error_content = new_execution_log_data.tests_execution_stderr or new_execution_log_data.tests_execution_exit_message
             if error_content:
@@ -318,25 +326,25 @@ class SubmissionsService:
                 common_mistakes = self.mistake_matcher.match(
                     language=submission.activity.language,
                     output=error_content,
-                    exit_code=new_execution_log_data.tests_execution_exit_code,
+                    exit_code=getattr(new_execution_log_data, "tests_execution_exit_code", None),  # the runner sends none yet
                     custom_patterns=db_patterns
                 )
-                
+
                 hints = [m["hint"] for m in common_mistakes]
-                
+
                 # 2. Generate AI Hint if needed or to augment
                 # Limit error content to first 1000 characters to prevent token overflow
                 truncated_error = error_content[:1000] + ("..." if len(error_content) > 1000 else "")
-                
+
                 ai_hint = self.ai_hints_service.generate_hint(
                     language=submission.activity.language,
                     error_output=truncated_error,
                     activity_description=submission.activity.description
                 )
-                
+
                 if ai_hint:
                     hints.append(ai_hint)
-                
+
                 if hints:
                     final_hint = " ".join(hints)
                     self.submissions_repo.update_submission_ai_hint(submission, final_hint)
