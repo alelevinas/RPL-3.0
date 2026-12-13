@@ -31,7 +31,9 @@ from sqlalchemy.orm import Session
 
 class CoursesService:
     def __init__(self, db_session: Session):
-        self.activities_api_client = httpx.Client(base_url=f"{env.ACTIVITIES_API_URL}/api/v3")
+        self.activities_api_client = httpx.Client(
+            base_url=f"{env.ACTIVITIES_API_URL}/api/v3", timeout=httpx.Timeout(120.0, connect=60.0)
+        )
 
         self.users_repo = UsersRepository(db_session)
         self.roles_repo = RolesRepository(db_session)
@@ -132,7 +134,7 @@ class CoursesService:
             self.__delete_course(new_course)
             raise HTTPException(
                 status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-                detail=f"Activities API is not available, try again later",
+                detail=f"Activities API is not available, try again later. Error details: {str(e)}",
             )
         if response.status_code != status.HTTP_201_CREATED:
             self.__delete_course(new_course)
@@ -192,16 +194,48 @@ class CoursesService:
         return CourseResponseDTO.from_course(new_course)
 
     def update_course(
-        self, course_id: int, course_data: CourseUptateRequestDTO, current_user: User
+        self, course_id: int, new_course_data: CourseUptateRequestDTO, current_user: User
     ) -> CourseResponseDTO:
         self.__assert_course_exists(course_id)
         self.__assert_course_user_exists_and_has_permissions(course_id, current_user.id, ["course_edit"])
 
-        updated_course = self.courses_repo.update_course(course_id, course_data)
+        updated_course = self.courses_repo.update_course(course_id, new_course_data)
 
         return CourseResponseDTO.from_course(updated_course)
 
     # ====================== QUERYING - COURSES ====================== #
+
+    def hard_delete_course(
+        self, course_id: int, current_user: User, auth_header: HTTPAuthorizationCredentials
+    ) -> None:
+        if not current_user.is_admin:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN, detail="Only admins can delete courses"
+            )
+        course = self.__assert_course_exists(course_id)
+        if not course.deleted:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Course must be soft-deleted before hard deletion",
+            )
+
+        try:
+            response = self.activities_api_client.delete(
+                url=f"/courses/{course_id}/activityCategories",
+                headers={"Authorization": f"{auth_header.scheme} {auth_header.credentials}"},
+            )
+        except httpx.RequestError as e:
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail=f"Activities API is not available, try again later. Error details: {str(e)}",
+            )
+        if response.status_code != status.HTTP_204_NO_CONTENT:
+            raise HTTPException(
+                status_code=response.status_code,
+                detail=f"Failed to delete course activity data. Response from activities api was: {response.text}",
+            )
+
+        self.__delete_course(course)
 
     def get_all_courses_including_their_relationship_with_user(
         self, current_user: User
@@ -212,12 +246,14 @@ class CoursesService:
             if course_user:
                 courses_with_user_info.append(
                     CourseWithUserInformationResponseDTO.from_course_and_user_info(
-                        course, True, course_user.accepted
+                        course, enrolled=True, accepted=course_user.accepted
                     )
                 )
             else:
                 courses_with_user_info.append(
-                    CourseWithUserInformationResponseDTO.from_course_and_user_info(course, False, False)
+                    CourseWithUserInformationResponseDTO.from_course_and_user_info(
+                        course, enrolled=False, accepted=False
+                    )
                 )
         return courses_with_user_info
 
@@ -320,12 +356,12 @@ class CoursesService:
         return course_user.get_permissions()
 
     def get_all_course_users_from_course(
-        self, 
-        course_id: int, 
-        current_user: User, 
-        role_name: Optional[str], 
+        self,
+        course_id: int,
+        current_user: User,
+        role_name: Optional[str],
         student_id: Optional[str],
-        return_profile_pictures: Optional[bool] = False
+        return_profile_pictures: Optional[bool] = False,
     ) -> List[CourseUserResponseDTO]:
         self.__assert_course_exists(course_id)
         self.__assert_course_user_exists_and_has_permissions(course_id, current_user.id, ["user_view"])
@@ -341,8 +377,7 @@ class CoursesService:
         if return_profile_pictures:
             return [
                 CourseUserResponseDTO.from_course_user(
-                    course_user, 
-                    course_user.user.img_uri if course_user.user.img_uri else None
+                    course_user, course_user.user.img_uri if course_user.user.img_uri else None
                 )
                 for course_user in course_users
             ]
