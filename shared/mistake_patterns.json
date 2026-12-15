@@ -21,6 +21,13 @@
     "category": "compilation"
   },
   {
+    "id": "py37_indent_error",
+    "language": "python_3.7",
+    "pattern": "IndentationError",
+    "hint": "Check your indentation levels. Python is sensitive to whitespace!",
+    "category": "compilation"
+  },
+  {
     "id": "c_timeout",
     "language": "c_std11",
     "pattern": "Timeout",
