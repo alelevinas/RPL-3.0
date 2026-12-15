@@ -253,7 +253,7 @@ def test_bundled_patterns_are_used_when_the_database_has_none(
     assert response.status_code == status.HTTP_201_CREATED, response.text
     activities_api_dbsession.refresh(example_submission)
     assert example_submission.status == "RUNTIME_ERROR"
-    assert "accessing memory you don't own" in example_submission.ai_hint
+    assert "memoria que no te pertenece" in example_submission.ai_hint
 
 
 def test_a_successful_submission_gets_no_hint(
