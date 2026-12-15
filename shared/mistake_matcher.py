@@ -2,8 +2,17 @@ import re
 import json
 import os
 
+_HERE = os.path.dirname(os.path.abspath(__file__))
+
+
 class MistakeMatcher:
-    def __init__(self, schema_path="shared/mistake_schema.json", patterns_path="shared/mistake_patterns.json"):
+    # Next to this file, not relative to the working directory, which differs between the API
+    # image (/), local runs and tests.
+    def __init__(
+        self,
+        schema_path=os.path.join(_HERE, "mistake_schema.json"),
+        patterns_path=os.path.join(_HERE, "mistake_patterns.json"),
+    ):
         self.schema_path = schema_path
         self.patterns_path = patterns_path
         self.patterns = self._load_patterns()

@@ -208,18 +208,14 @@ class SubmissionsRepository(BaseRepository):
         return submission
 
     def update_submission_status(
-        self, submission: ActivitySubmission, new_status: aux_models.SubmissionStatus
+        self,
+        submission: ActivitySubmission,
+        new_status: aux_models.SubmissionStatus,
+        ai_hint: str | None = None,
     ) -> ActivitySubmission:
         submission.status = new_status
-        submission.last_updated = datetime.now(timezone.utc)
-        self.db_session.commit()
-        self.db_session.refresh(submission)
-        return submission
-
-    def update_submission_ai_hint(
-        self, submission: ActivitySubmission, ai_hint: str
-    ) -> ActivitySubmission:
-        submission.ai_hint = ai_hint
+        if ai_hint is not None:
+            submission.ai_hint = ai_hint
         submission.last_updated = datetime.now(timezone.utc)
         self.db_session.commit()
         self.db_session.refresh(submission)

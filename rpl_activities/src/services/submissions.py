@@ -149,27 +149,18 @@ class SubmissionsService:
             )
         return submission
 
-    def __set_submission_status_according_to_tests_exec_log(
-        self,
-        submission: ActivitySubmission,
-        new_execution_log_data: TestsExecutionLogDTO,
-        passed_all_tests: bool,
-    ):
+    @staticmethod
+    def __final_status_from_tests_exec_log(
+        new_execution_log_data: TestsExecutionLogDTO, passed_all_tests: bool
+    ) -> aux_models.SubmissionStatus:
         if (
             new_execution_log_data.tests_execution_result_status
             == aux_models.TestsExecutionResultStatus.TIME_OUT
         ):
-            submission = self.submissions_repo.update_submission_status(
-                submission, aux_models.SubmissionStatus.TIME_OUT
-            )
-        elif passed_all_tests:
-            submission = self.submissions_repo.update_submission_status(
-                submission, aux_models.SubmissionStatus.SUCCESS
-            )
-        else:
-            submission = self.submissions_repo.update_submission_status(
-                submission, aux_models.SubmissionStatus.FAILURE
-            )
+            return aux_models.SubmissionStatus.TIME_OUT
+        if passed_all_tests:
+            return aux_models.SubmissionStatus.SUCCESS
+        return aux_models.SubmissionStatus.FAILURE
 
     def __post_submission_to_queue(self, submission: ActivitySubmission):
         if not self.mq_sender:
@@ -289,11 +280,8 @@ class SubmissionsService:
             new_execution_log_data.tests_execution_result_status
             == aux_models.TestsExecutionResultStatus.ERROR
         ):
-            submission = self.submissions_repo.update_submission_status(
-                submission,
-                aux_models.SubmissionStatus.from_tests_execution_errored_stage(
-                    new_execution_log_data.tests_execution_stage
-                ),
+            final_status = aux_models.SubmissionStatus.from_tests_execution_errored_stage(
+                new_execution_log_data.tests_execution_stage
             )
         else:
             passed_all_tests = False
@@ -305,49 +293,51 @@ class SubmissionsService:
                 passed_all_tests = self.tests_repo.save_unit_test_runs_from_exec_log_and_check_if_all_passed(
                     test_execution_log.id, new_execution_log_data
                 )
-            self.__set_submission_status_according_to_tests_exec_log(
-                submission, new_execution_log_data, passed_all_tests
-            )
+            final_status = self.__final_status_from_tests_exec_log(new_execution_log_data, passed_all_tests)
 
-        # AI and Common Mistake Hint Generation. Best effort: the result above is already saved, and
-        # an error here used to fail the whole request, so the runner retried and ran the
-        # submission again, storing duplicate execution logs.
-        try:
-            self.__generate_hints_for_failed_submission(submission, new_execution_log_data)
-        except Exception:
-            logging.exception(f"Could not generate hints for submission {submission.id}")
+        # The hint is built before the final status is saved, and both are saved together: the
+        # live stream sends the result as soon as the status is final, so a hint saved afterwards
+        # never reached the student until they reloaded the page.
+        # Best effort: an error here used to fail the whole request, so the runner retried and ran
+        # the submission again, storing duplicate execution logs.
+        hint = None
+        if final_status != aux_models.SubmissionStatus.SUCCESS:
+            try:
+                hint = self.__build_hint_for_failed_submission(submission, new_execution_log_data)
+            except Exception:
+                logging.exception(f"Could not generate hints for submission {submission.id}")
+        self.submissions_repo.update_submission_status(submission, final_status, ai_hint=hint)
 
-    def __generate_hints_for_failed_submission(self, submission, new_execution_log_data) -> None:
-        if submission.status != aux_models.SubmissionStatus.SUCCESS:
-            error_content = new_execution_log_data.tests_execution_stderr or new_execution_log_data.tests_execution_exit_message
-            if error_content:
-                # 1. Match against Common Mistake Patterns from DB
-                db_patterns = self.common_mistakes_repo.get_all_for_language(submission.activity.language)
-                common_mistakes = self.mistake_matcher.match(
-                    language=submission.activity.language,
-                    output=error_content,
-                    exit_code=getattr(new_execution_log_data, "tests_execution_exit_code", None),  # the runner sends none yet
-                    custom_patterns=db_patterns
-                )
+    def __build_hint_for_failed_submission(self, submission, new_execution_log_data) -> str | None:
+        error_content = (
+            new_execution_log_data.tests_execution_stderr or new_execution_log_data.tests_execution_exit_message
+        )
+        if not error_content:
+            return None
 
-                hints = [m["hint"] for m in common_mistakes]
+        # 1. Common mistake patterns: the database's for this language, or the bundled ones when
+        # the database has none (the table starts empty outside the dev seed).
+        db_patterns = self.common_mistakes_repo.get_all_for_language(submission.activity.language)
+        common_mistakes = self.mistake_matcher.match(
+            language=submission.activity.language,
+            output=error_content,
+            exit_code=getattr(new_execution_log_data, "tests_execution_exit_code", None),  # the runner sends none yet
+            custom_patterns=db_patterns or None,
+        )
+        hints = [m["hint"] for m in common_mistakes]
 
-                # 2. Generate AI Hint if needed or to augment
-                # Limit error content to first 1000 characters to prevent token overflow
-                truncated_error = error_content[:1000] + ("..." if len(error_content) > 1000 else "")
+        # 2. AI hint, when a provider is configured. Only the first 1000 characters of the error,
+        # to keep the prompt small.
+        truncated_error = error_content[:1000] + ("..." if len(error_content) > 1000 else "")
+        ai_hint = self.ai_hints_service.generate_hint(
+            language=submission.activity.language,
+            error_output=truncated_error,
+            activity_description=submission.activity.description,
+        )
+        if ai_hint:
+            hints.append(ai_hint)
 
-                ai_hint = self.ai_hints_service.generate_hint(
-                    language=submission.activity.language,
-                    error_output=truncated_error,
-                    activity_description=submission.activity.description
-                )
-
-                if ai_hint:
-                    hints.append(ai_hint)
-
-                if hints:
-                    final_hint = " ".join(hints)
-                    self.submissions_repo.update_submission_ai_hint(submission, final_hint)
+        return " ".join(hints) if hints else None
 
     def stream_submission_status(
         self, course_id: int, submission_id: int, current_course_user: CurrentCourseUser

@@ -190,3 +190,102 @@ def test_error_responses_carry_their_own_timestamp():
     first = ErrorResponseDTO(detail="a").timestamp
     time.sleep(0.01)
     assert ErrorResponseDTO(detail="b").timestamp > first
+
+
+def test_the_hint_is_saved_together_with_the_final_status(
+    activities_api_client: TestClient,
+    activities_api_dbsession,
+    example_unit_test_suite: UnitTestSuite,
+    example_submission,
+    admin_auth_headers: dict[str, str],
+):
+    """The live stream sends the result as soon as the status is final. The hint used to be
+    saved after it, so a student watching live never saw it until reloading the page."""
+    from unittest.mock import patch
+    from rpl_activities.src.repositories.submissions import SubmissionsRepository
+    from rpl_activities.src.services.ai_hints import AIHintsService
+
+    status_updates = []
+    original_update = SubmissionsRepository.update_submission_status
+
+    def recording_update(self, submission, new_status, ai_hint=None):
+        status_updates.append((new_status, ai_hint))
+        return original_update(self, submission, new_status, ai_hint=ai_hint)
+
+    with patch.object(SubmissionsRepository, "update_submission_status", recording_update), patch.object(
+        AIHintsService, "generate_hint", return_value="Look at the line the compiler points to."
+    ):
+        response = activities_api_client.post(
+            f"/api/v3/submissions/{example_submission.id}/execLog",
+            json={
+                "tests_execution_result_status": "ERROR",
+                "tests_execution_stage": "BUILD",
+                "tests_execution_exit_message": "Error en Building. Codigo Error 2",
+                "tests_execution_stderr": "main.c:1:26: error: expected ';' before '}' token",
+                "tests_execution_stdout": "",
+            },
+            headers=admin_auth_headers,
+        )
+    assert response.status_code == status.HTTP_201_CREATED, response.text
+    assert status_updates == [("BUILD_ERROR", "Look at the line the compiler points to.")]
+
+
+def test_bundled_patterns_are_used_when_the_database_has_none(
+    activities_api_client: TestClient,
+    activities_api_dbsession,
+    example_unit_test_suite: UnitTestSuite,
+    example_submission,
+    admin_auth_headers: dict[str, str],
+):
+    """The common_mistakes table starts empty outside the dev seed. An empty table used to
+    mean no pattern hints at all, instead of the ones shipped in shared/mistake_patterns.json."""
+    response = activities_api_client.post(
+        f"/api/v3/submissions/{example_submission.id}/execLog",
+        json={
+            "tests_execution_result_status": "ERROR",
+            "tests_execution_stage": "RUN",
+            "tests_execution_exit_message": "Error en Running. Codigo Error 139",
+            "tests_execution_stderr": "Segmentation fault (core dumped)",
+            "tests_execution_stdout": "",
+        },
+        headers=admin_auth_headers,
+    )
+    assert response.status_code == status.HTTP_201_CREATED, response.text
+    activities_api_dbsession.refresh(example_submission)
+    assert example_submission.status == "RUNTIME_ERROR"
+    assert "accessing memory you don't own" in example_submission.ai_hint
+
+
+def test_a_successful_submission_gets_no_hint(
+    activities_api_client: TestClient,
+    activities_api_dbsession,
+    example_unit_test_suite: UnitTestSuite,
+    example_submission,
+    admin_auth_headers: dict[str, str],
+):
+    from unittest.mock import patch
+    from rpl_activities.src.services.ai_hints import AIHintsService
+
+    with patch.object(AIHintsService, "generate_hint") as generate_hint:
+        response = activities_api_client.post(
+            f"/api/v3/submissions/{example_submission.id}/execLog",
+            json={
+                "tests_execution_result_status": "OK",
+                "tests_execution_stage": "COMPLETE",
+                "tests_execution_exit_message": "Completed all stages",
+                "tests_execution_stderr": "",
+                "tests_execution_stdout": "",
+                "unit_test_suite_result_summary": {
+                    "amount_passed": 1,
+                    "amount_failed": 0,
+                    "amount_errored": 0,
+                    "single_test_reports": [{"name": "test_1", "status": "PASSED", "messages": None}],
+                },
+            },
+            headers=admin_auth_headers,
+        )
+    assert response.status_code == status.HTTP_201_CREATED, response.text
+    activities_api_dbsession.refresh(example_submission)
+    assert example_submission.status == "SUCCESS"
+    generate_hint.assert_not_called()
+    assert example_submission.ai_hint is None

@@ -38,3 +38,22 @@ def test_ai_hints_service_disabled():
             service = AIHintsService()
             hint = service.generate_hint("c_std11", "error", "desc")
             assert hint is None
+
+
+def test_openai_calls_are_bounded_by_a_short_timeout_without_retries():
+    # The OpenAI client defaults to a 10-minute timeout and 2 retries, which could hold the
+    # runner's request (and the student's result) for half an hour.
+    with patch("rpl_activities.src.services.ai_hints.OpenAI") as mock_openai:
+        with patch.dict("os.environ", {"OPENAI_API_KEY": "fake_key"}, clear=True):
+            AIHintsService()
+    mock_openai.assert_called_once_with(api_key="fake_key", timeout=8.0, max_retries=0)
+
+
+def test_ollama_timeout_comes_from_the_environment():
+    with patch.dict("os.environ", {"OLLAMA_URL": "http://localhost:11434", "AI_HINTS_TIMEOUT_SECONDS": "3"}, clear=True):
+        service = AIHintsService()
+        with patch("httpx.post") as mock_post:
+            mock_post.return_value.status_code = 200
+            mock_post.return_value.json.return_value = {"response": "hint"}
+            service.generate_hint("c_std11", "error", "desc")
+    assert mock_post.call_args.kwargs["timeout"] == 3.0
