@@ -2,6 +2,7 @@ import asyncio
 import json
 import logging
 import time
+from datetime import datetime, timedelta, timezone
 from typing import AsyncGenerator, Union
 from starlette.concurrency import run_in_threadpool
 from fastapi import HTTPException, status
@@ -15,6 +16,7 @@ from rpl_activities.src.dtos.submission_dtos import (
     UpdateSubmissionStatusRequestDTO,
     TestsExecutionLogDTO,
     SubmissionWithMetadataOnlyResponseDTO,
+    RequeueStuckSubmissionsResponseDTO,
 )
 from rpl_activities.src.repositories.submissions import SubmissionsRepository
 from rpl_activities.src.repositories.activity_tests import TestsRepository
@@ -37,6 +39,19 @@ TERMINAL_SUBMISSION_STATUSES = {
     aux_models.SubmissionStatus.RUNTIME_ERROR,
     aux_models.SubmissionStatus.TIME_OUT,
 }
+
+# Stuck-submission sweep (requeue_stuck_submissions). A submission is stuck when its status
+# hasn't moved for STUCK_AFTER: grading takes seconds, so that only happens when its job was lost
+# (the queue or the runner's node went away, or sending it failed). Each re-send moves its status
+# again, so it is retried about every STUCK_AFTER until GIVE_UP_AFTER from its creation; then it
+# gets a final result telling the student to submit again. Nothing older than LOOK_BACK is touched.
+STUCK_AFTER = timedelta(minutes=10)
+GIVE_UP_AFTER = timedelta(hours=1)
+LOOK_BACK = timedelta(hours=24)
+GAVE_UP_MESSAGE = (
+    "No pudimos corregir esta entrega porque el corrector no respondió. "
+    "No es un problema de tu código: volvé a enviarla."
+)
 
 
 async def _stream_sleep(seconds: float):
@@ -70,6 +85,7 @@ class SubmissionsService:
             compilation_flags=submission.activity.compilation_flags,
             activity_unit_tests_content=unit_tests_data,
             activity_io_tests_input=io_tests_input_data,
+            status=submission.status,
         )
 
     def __build_submission_with_metadata_only_response(
@@ -162,15 +178,17 @@ class SubmissionsService:
             return aux_models.SubmissionStatus.SUCCESS
         return aux_models.SubmissionStatus.FAILURE
 
-    def __post_submission_to_queue(self, submission: ActivitySubmission):
+    def __post_submission_to_queue(self, submission: ActivitySubmission) -> bool:
         if not self.mq_sender:
             logging.warning("MQSender is not configured, skipping submission queue posting.")
-            return
+            return False
         try:
             self.mq_sender.send_submission(submission.id, submission.activity.language)
             self.submissions_repo.update_submission_status(submission, aux_models.SubmissionStatus.ENQUEUED)
+            return True
         except Exception as e:
             logging.error(f"Failed to send submission {submission.id} to MQ: {e}")
+            return False
 
     # ==============================================================================
 
@@ -264,6 +282,15 @@ class SubmissionsService:
         self, submission_id: int, new_status_data: UpdateSubmissionStatusRequestDTO
     ) -> SubmissionWithMetadataOnlyResponseDTO:
         submission = self.__verify_and_get_submission(submission_id)
+        if (
+            submission.status in TERMINAL_SUBMISSION_STATUSES
+            and new_status_data.status not in TERMINAL_SUBMISSION_STATUSES
+        ):
+            # A re-delivered or re-sent job must not take a graded submission back to PROCESSING.
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail=f"Submission {submission_id} was already graded: {submission.status}",
+            )
         updated_submission = self.submissions_repo.update_submission_status(
             submission, new_status_data.status
         )
@@ -273,6 +300,13 @@ class SubmissionsService:
         self, submission_id: int, new_execution_log_data: TestsExecutionLogDTO
     ):
         submission = self.__verify_and_get_submission(submission_id)
+        if submission.status in TERMINAL_SUBMISSION_STATUSES:
+            # Graded twice (a re-delivered job): keep the first result. A second execution log would
+            # break the one-log-per-submission relationship the result page reads.
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail=f"Submission {submission_id} was already graded: {submission.status}",
+            )
         test_execution_log, submission = self.tests_repo.save_tests_execution_log_for_submission(
             new_execution_log_data, submission
         )
@@ -395,10 +429,60 @@ class SubmissionsService:
                 status_code=status.HTTP_403_FORBIDDEN,
                 detail="Only admins can reprocess all pending submissions.",
             )
-        pending_submissions = self.submissions_repo.get_all_pending_and_stuck_submissions()
-        for submission in pending_submissions:
-            self.__post_submission_to_queue(submission)
+        # Same rules as the scheduled sweep. It used to re-send every PENDING or PROCESSING row,
+        # which in production includes about 16,700 left over since 2020.
+        result = self.requeue_stuck_submissions()
         return [
-            self.__build_submission_with_metadata_only_response(submission)
-            for submission in pending_submissions
+            self.__build_submission_with_metadata_only_response(self.submissions_repo.get_by_id(submission_id))
+            for submission_id in result.requeued
         ]
+
+    def requeue_stuck_submissions(self) -> RequeueStuckSubmissionsResponseDTO:
+        """Re-send submissions whose job was lost, and give up on those stuck past GIVE_UP_AFTER.
+        Called every few minutes by the requeue-stuck-submissions CronJob."""
+        if not self.mq_sender:
+            return RequeueStuckSubmissionsResponseDTO(skipped_reason="no message queue configured")
+        try:
+            waiting = self.mq_sender.waiting_count()
+        except Exception as e:
+            logging.warning(f"Stuck-submission sweep skipped, could not read the queue: {e}")
+            return RequeueStuckSubmissionsResponseDTO(skipped_reason="queue unavailable")
+        if waiting > 0:
+            # During a backlog a submission can wait longer than STUCK_AFTER without being lost;
+            # re-sending it would grade it twice and make the backlog longer.
+            return RequeueStuckSubmissionsResponseDTO(
+                skipped_reason=f"{waiting} submissions waiting in the queue"
+            )
+
+        # Dates are stored as naive UTC.
+        now = datetime.now(timezone.utc).replace(tzinfo=None)
+        stuck = self.submissions_repo.get_stuck_submissions(
+            untouched_since=now - STUCK_AFTER, created_since=now - LOOK_BACK
+        )
+        result = RequeueStuckSubmissionsResponseDTO()
+        for submission in stuck:
+            if submission.date_created < now - GIVE_UP_AFTER:
+                self.__give_up_on_submission(submission)
+                result.given_up.append(submission.id)
+            elif self.__post_submission_to_queue(submission):
+                result.requeued.append(submission.id)
+        if result.requeued or result.given_up:
+            logging.warning(
+                f"Stuck-submission sweep: requeued {result.requeued}, gave up on {result.given_up}"
+            )
+        return result
+
+    def __give_up_on_submission(self, submission: ActivitySubmission):
+        # A final result with an execution log, so the result page and the live stream show the
+        # message instead of waiting forever. TIME_OUT is the closest status the web app knows.
+        self.tests_repo.save_tests_execution_log_for_submission(
+            TestsExecutionLogDTO(
+                tests_execution_result_status=aux_models.TestsExecutionResultStatus.ERROR,
+                tests_execution_stage="RUN",
+                tests_execution_exit_message=GAVE_UP_MESSAGE,
+                tests_execution_stderr="",
+                tests_execution_stdout="",
+            ),
+            submission,
+        )
+        self.submissions_repo.update_submission_status(submission, aux_models.SubmissionStatus.TIME_OUT)

@@ -17,6 +17,7 @@ from rpl_activities.src.dtos.submission_dtos import (
     UpdateSubmissionStatusRequestDTO,
     TestsExecutionLogDTO,
     SubmissionWithMetadataOnlyResponseDTO,
+    RequeueStuckSubmissionsResponseDTO,
 )
 from rpl_activities.src.services.submissions import SubmissionsService
 
@@ -171,6 +172,14 @@ def save_tests_execution_log_for_submission(
     return SubmissionsService(db).save_tests_execution_log_for_submission(
         submission_id, new_execution_log_data
     )
+
+
+@router.post("/submissions/requeueStuck", response_model=RequeueStuckSubmissionsResponseDTO)
+def requeue_stuck_submissions(
+    runner_auth: RunnerAuthDependency, db: DBSessionDependency, mq_sender: MQSenderDependency
+):
+    """Called every few minutes by the requeue-stuck-submissions CronJob, with the runner's API key."""
+    return SubmissionsService(db, mq_sender).requeue_stuck_submissions()
 
 
 @router.post(

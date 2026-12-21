@@ -1,0 +1,42 @@
+# Re-sends submissions whose grading job was lost, for example when a preemptible node is reclaimed
+# and takes the queue or the runner with it. The rules (10 min without progress, give up after 1 h,
+# nothing older than 24 h, skip while the queue has a backlog) live in the activities API:
+# SubmissionsService.requeue_stuck_submissions.
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: requeue-stuck-submissions
+spec:
+  schedule: "*/5 * * * *"
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 1
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: 0
+      activeDeadlineSeconds: 120
+      ttlSecondsAfterFinished: 3600
+      template:
+        spec:
+          restartPolicy: Never
+          containers:
+          - name: requeue
+            image: curlimages/curl:8.11.1
+            command: ["sh", "-c"]
+            args:
+              - >-
+                curl -fsS --max-time 60 -X POST
+                -H "Authorization: Bearer $API_KEY"
+                http://rpl-activities-api/api/v3/submissions/requeueStuck
+            env:
+            - name: API_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: runner-api-key
+                  key: runner-api-key
+            resources:
+              requests:
+                cpu: 10m
+                memory: 16Mi
+              limits:
+                memory: 32Mi

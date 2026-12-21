@@ -9,6 +9,9 @@ spec:
       tier: backend
       track: stable
   replicas: 1
+  # The disk below can be attached to one pod at a time: stop the old pod before starting the new one.
+  strategy:
+    type: Recreate
   template:
     metadata:
       labels:
@@ -16,6 +19,15 @@ spec:
         tier: backend
         track: stable
     spec:
+      # RabbitMQ names its data directory after the host (rabbit@<hostname>); a fixed hostname lets a
+      # new pod find the queue the old one left on the disk. Pods get random names otherwise.
+      hostname: queue
+      securityContext:
+        fsGroup: 999  # rabbitmq user in the image
+      volumes:
+      - name: data
+        persistentVolumeClaim:
+          claimName: queue-data
       containers:
       - name: rabbitmq
         image: deadtrickster/rabbitmq_prometheus:latest # https://github.com/prometheus-erl/prometheus_rabbitmq_exporter
@@ -25,6 +37,11 @@ spec:
           - containerPort: 5671 # AMQPS (TLS)
           - containerPort: 5672 # Main AMQP
           - containerPort: 9419 # Prometheus metrics
+        # Celery declares its queue durable and sends persistent messages, so with this disk the
+        # submissions waiting in the queue survive the pod being moved off a preempted node.
+        volumeMounts:
+        - name: data
+          mountPath: /var/lib/rabbitmq
         resources:
           requests:
             cpu: 50m
