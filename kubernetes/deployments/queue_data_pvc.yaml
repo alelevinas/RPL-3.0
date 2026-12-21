@@ -1,0 +1,13 @@
+# Disk for RabbitMQ's data (see queue.yaml). 10 GiB is the smallest balanced persistent disk, about
+# USD 1 a month; the queue itself needs a few MB. Zonal, like the cluster (us-central1-c).
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: queue-data
+spec:
+  accessModes:
+  - ReadWriteOnce
+  storageClassName: standard-rwo
+  resources:
+    requests:
+      storage: 10Gi

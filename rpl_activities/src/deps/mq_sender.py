@@ -20,6 +20,14 @@ class MQSender:
             logging.error(f"Failed to enqueue submission {submission_id} via Celery: {e}")
             raise e
 
+    def waiting_count(self) -> int:
+        """Submissions waiting in the queue, not counting the one a worker is grading (unacked)."""
+        with self.celery_app.connection_for_write() as connection:
+            _, message_count, _ = connection.default_channel.queue_declare(
+                queue=self.celery_app.conf.task_default_queue, passive=True
+            )
+            return message_count
+
     def close(self):
         # Celery connection is managed by the app instance
         pass

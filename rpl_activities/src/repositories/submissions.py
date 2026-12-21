@@ -268,14 +268,24 @@ class SubmissionsRepository(BaseRepository):
             .all()
         )
 
-    def get_all_pending_and_stuck_submissions(self) -> list[ActivitySubmission]:
+    def get_stuck_submissions(self, untouched_since: datetime, created_since: datetime) -> list[ActivitySubmission]:
+        """Unfinished submissions whose status hasn't changed since `untouched_since`, created after
+        `created_since`. The lower bound keeps out the thousands of rows stuck since 2020."""
         return (
             self.db_session.execute(
-                sa.select(ActivitySubmission).where(
+                sa.select(ActivitySubmission)
+                .where(
                     ActivitySubmission.status.in_(
-                        [aux_models.SubmissionStatus.PENDING, aux_models.SubmissionStatus.PROCESSING]
-                    )
+                        [
+                            aux_models.SubmissionStatus.PENDING,
+                            aux_models.SubmissionStatus.ENQUEUED,
+                            aux_models.SubmissionStatus.PROCESSING,
+                        ]
+                    ),
+                    ActivitySubmission.last_updated < untouched_since,
+                    ActivitySubmission.date_created >= created_since,
                 )
+                .order_by(ActivitySubmission.id)
             )
             .scalars()
             .all()

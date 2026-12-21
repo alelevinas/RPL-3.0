@@ -69,8 +69,15 @@ def activities_api_dbsession_fixture():
 @pytest.fixture(name="test_mq_sender", scope="function")
 def mq_sender_fixture():
     class TestMQSender:
+        def __init__(self):
+            self.sent: list[int] = []
+            self.waiting = 0
+
         def send_submission(self, submission_id: int, language_with_version: str):
-            return
+            self.sent.append(submission_id)
+
+        def waiting_count(self) -> int:
+            return self.waiting
 
     return TestMQSender()
 

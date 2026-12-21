@@ -76,6 +76,8 @@ class SubmissionResponseDTO(BaseModel):
     compilation_flags: str = ""
     activity_unit_tests_content: str = ""
     activity_io_tests_input: List[str] = []
+    # Lets the runner skip a submission that was already graded (a redelivered or re-sent job).
+    status: Optional[aux_models.SubmissionStatus] = None
 
 
 class UpdateSubmissionStatusRequestDTO(BaseModel):
@@ -104,3 +106,9 @@ class SubmissionWithMetadataOnlyResponseDTO(BaseModel):
     activity_language: aux_models.LanguageWithVersion
     is_io_tested: bool
     ai_hint: Optional[str] = None
+
+
+class RequeueStuckSubmissionsResponseDTO(BaseModel):
+    requeued: List[int] = []
+    given_up: List[int] = []
+    skipped_reason: Optional[str] = None

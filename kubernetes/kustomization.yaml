@@ -5,4 +5,5 @@ resources:
   - deployments/rpl_activities_api.yaml
   - services/rpl_users_api.yaml
   - services/rpl_activities_api.yaml
+  - cronjobs/requeue_stuck_submissions.yaml
   
