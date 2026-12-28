@@ -1,3 +1,4 @@
+import pytest
 from fastapi.testclient import TestClient
 from fastapi import status
 import sqlalchemy as sa
@@ -162,11 +163,9 @@ def test_get_course_user_permissions_of_user_with_student_role(
     users_api_client: TestClient,
     regular_auth_headers,
     base_roles: dict[str, Role],
-    course_with_superadmin_as_admin_user,
+    course_with_teacher_as_admin_user_and_student_user,
 ):
-    course_id = course_with_superadmin_as_admin_user["course"].id
-
-    users_api_client.post(f"/api/v3/courses/{course_id}/enroll", headers=regular_auth_headers)
+    course_id = course_with_teacher_as_admin_user_and_student_user["course"].id
 
     response = users_api_client.get(f"/api/v3/courses/{course_id}/permissions", headers=regular_auth_headers)
 
@@ -174,6 +173,52 @@ def test_get_course_user_permissions_of_user_with_student_role(
 
     result = response.json()
     assert result == base_roles["student"].get_permissions()
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "/courses/{course_id}",
+        "/courses/{course_id}/permissions",
+        "/courses/{course_id}/scoreboard",
+        "/courses/{course_id}/users",
+        # The activities API asks this one before every request about a course.
+        "/auth/externalCourseUserAuth?course_id={course_id}",
+    ],
+)
+def test_student_waiting_to_be_accepted_cannot_see_the_course(
+    users_api_client: TestClient, regular_auth_headers, course_with_superadmin_as_admin_user, path
+):
+    course_id = course_with_superadmin_as_admin_user["course"].id
+    users_api_client.post(f"/api/v3/courses/{course_id}/enroll", headers=regular_auth_headers)
+
+    response = users_api_client.get(
+        "/api/v3" + path.format(course_id=course_id), headers=regular_auth_headers
+    )
+
+    assert response.status_code == status.HTTP_403_FORBIDDEN
+
+
+def test_student_can_see_the_course_once_accepted(
+    users_api_client: TestClient,
+    email_handler,
+    example_users,
+    admin_auth_headers,
+    regular_auth_headers,
+    course_with_superadmin_as_admin_user,
+):
+    course_id = course_with_superadmin_as_admin_user["course"].id
+    users_api_client.post(f"/api/v3/courses/{course_id}/enroll", headers=regular_auth_headers)
+
+    response = users_api_client.patch(
+        f"/api/v3/courses/{course_id}/users/{example_users['regular'].id}",
+        json={"accepted": True},
+        headers=admin_auth_headers,
+    )
+    assert response.status_code == status.HTTP_200_OK
+
+    response = users_api_client.get(f"/api/v3/courses/{course_id}", headers=regular_auth_headers)
+    assert response.status_code == status.HTTP_200_OK
 
 
 def test_cannot_get_course_user_permissions_using_non_existing_course(

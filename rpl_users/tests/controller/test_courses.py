@@ -503,12 +503,10 @@ def test_get_course_details_using_user_with_admin_role_permissions(
 
 
 def test_get_course_details_using_user_with_student_role_permissions(
-    users_api_client: TestClient, regular_auth_headers, course_with_superadmin_as_admin_user
+    users_api_client: TestClient, regular_auth_headers, course_with_teacher_as_admin_user_and_student_user
 ):
-    course = course_with_superadmin_as_admin_user["course"]
+    course = course_with_teacher_as_admin_user_and_student_user["course"]
     course_id = course.id
-
-    users_api_client.post(f"/api/v3/courses/{course_id}/enroll", headers=regular_auth_headers)
 
     response = users_api_client.get(f"/api/v3/courses/{course_id}", headers=regular_auth_headers)
 
