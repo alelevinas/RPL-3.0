@@ -380,44 +380,47 @@ class SubmissionsService:
         self.activities_service.verify_permission_to_submit(current_course_user)
         self.__verify_and_get_submission_visible_to(course_id, submission_id, current_course_user)
         db_session = self.submissions_repo.db_session
+        # The checks above opened a transaction; the first read must start a new one.
+        db_session.rollback()
 
         def read_submission():
-            # End the previous transaction first: MySQL's REPEATABLE READ would otherwise keep
-            # showing the snapshot from the first read and never see the runner's update.
-            # Ending it also gives the pooled connection back while the stream waits.
-            db_session.rollback()
-            submission = self.submissions_repo.get_by_id(submission_id)
-            if submission is None:
-                return None, None
-            if submission.status in TERMINAL_SUBMISSION_STATUSES:
-                return submission.status, self.__build_submission_result_response(submission).model_dump_json()
-            return submission.status, None
+            # End the transaction as soon as the read is done:
+            # - It gives the pooled connection back while the stream waits. Holding it, 15 students
+            #   waiting for a result used up the pool and the API stopped answering everyone.
+            # - Nothing is left to clean up if the browser disconnects, which cancels the stream.
+            # - The next read sees the runner's update. In the same transaction, MySQL's REPEATABLE
+            #   READ would keep showing the first one.
+            try:
+                current_status = self.submissions_repo.get_status(submission_id)
+                if current_status not in TERMINAL_SUBMISSION_STATUSES:
+                    return current_status, None
+                submission = self.submissions_repo.get_by_id(submission_id)
+                return current_status, self.__build_submission_result_response(submission).model_dump_json()
+            finally:
+                db_session.rollback()
 
         async def generate() -> AsyncGenerator[str, None]:
             last_status = None
             started = time.monotonic()
             last_sent = started
-            try:
-                while time.monotonic() - started < STREAM_MAX_SECONDS:
-                    current_status, result_json = await run_in_threadpool(read_submission)
-                    if current_status is None:
-                        yield f"event: error\ndata: {json.dumps({'detail': 'Submission not found'})}\n\n"
-                        return
-                    if current_status != last_status:
-                        last_status = current_status
-                        last_sent = time.monotonic()
-                        yield f"event: status\ndata: {json.dumps({'status': current_status})}\n\n"
-                    if result_json is not None:
-                        yield f"event: result\ndata: {result_json}\n\n"
-                        return
-                    if time.monotonic() - last_sent >= STREAM_HEARTBEAT_SECONDS:
-                        # SSE comment line: keeps proxies (nginx cuts idle reads at 60s) from closing it.
-                        last_sent = time.monotonic()
-                        yield ": keep-alive\n\n"
-                    await _stream_sleep(STREAM_POLL_INTERVAL_SECONDS)
-                yield f"event: timeout\ndata: {json.dumps({'detail': 'Timed out waiting for result'})}\n\n"
-            finally:
-                await run_in_threadpool(db_session.close)
+            while time.monotonic() - started < STREAM_MAX_SECONDS:
+                current_status, result_json = await run_in_threadpool(read_submission)
+                if current_status is None:
+                    yield f"event: error\ndata: {json.dumps({'detail': 'Submission not found'})}\n\n"
+                    return
+                if current_status != last_status:
+                    last_status = current_status
+                    last_sent = time.monotonic()
+                    yield f"event: status\ndata: {json.dumps({'status': current_status})}\n\n"
+                if result_json is not None:
+                    yield f"event: result\ndata: {result_json}\n\n"
+                    return
+                if time.monotonic() - last_sent >= STREAM_HEARTBEAT_SECONDS:
+                    # SSE comment line: keeps proxies (nginx cuts idle reads at 60s) from closing it.
+                    last_sent = time.monotonic()
+                    yield ": keep-alive\n\n"
+                await _stream_sleep(STREAM_POLL_INTERVAL_SECONDS)
+            yield f"event: timeout\ndata: {json.dumps({'detail': 'Timed out waiting for result'})}\n\n"
 
         return generate()
 
