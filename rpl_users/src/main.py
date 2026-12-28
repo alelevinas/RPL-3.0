@@ -17,6 +17,7 @@ logger = setup_logger("rpl_users", log_file=log_path)
 from rpl_users.src.config.api_metadata import FASTAPI_METADATA
 from rpl_users.src.routers.users import router as users_router
 from rpl_users.src.routers.courses import router as courses_router
+from rpl_users.src.routers.feedback import router as feedback_router
 
 
 app = FastAPI(**FASTAPI_METADATA)
@@ -50,6 +51,7 @@ app.add_middleware(
 
 app.include_router(users_router)
 app.include_router(courses_router)
+app.include_router(feedback_router)
 
 
 # ==============================================================================
