@@ -310,3 +310,28 @@ def test_stream_sees_status_committed_by_another_connection(
     events = _parse_sse(response.text)
     assert [e["event"] for e in events] == ["status", "status", "result"], events
     assert events[-1]["data"]["submission_status"] == aux_models.SubmissionStatus.SUCCESS
+
+
+def test_stream_holds_no_transaction_while_it_waits(
+    activities_api_client: TestClient,
+    activities_api_dbsession: Session,
+    example_unit_test_suite: UnitTestSuite,
+    example_submission: ActivitySubmission,
+    admin_auth_headers: dict[str, str],
+):
+    """An open transaction keeps a pooled connection. With one per stream, 15 waiting students left
+    none for anybody else, and a browser that disconnected never gave its connection back."""
+    open_while_waiting = []
+
+    def check(_seconds):
+        open_while_waiting.append(activities_api_dbsession.in_transaction())
+        if len(open_while_waiting) == 2:
+            example_submission.status = aux_models.SubmissionStatus.SUCCESS
+            activities_api_dbsession.commit()
+
+    url = _stream_url(example_submission.activity.course_id, example_submission.id)
+    with patch("rpl_activities.src.services.submissions._stream_sleep", new_callable=AsyncMock, side_effect=check):
+        response = activities_api_client.get(url, headers=admin_auth_headers)
+
+    assert _parse_sse(response.text)[-1]["event"] == "result"
+    assert open_while_waiting == [False, False]

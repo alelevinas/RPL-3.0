@@ -141,6 +141,12 @@ class SubmissionsRepository(BaseRepository):
             return "", ""
         return (submission.tests_execution_log.stdout or "", submission.tests_execution_log.stderr or "")
 
+    def get_status(self, submission_id: int) -> aux_models.SubmissionStatus | None:
+        """Only the status, for the live stream: it asks twice a second for every waiting student."""
+        return self.db_session.execute(
+            sa.select(ActivitySubmission.status).where(ActivitySubmission.id == submission_id)
+        ).scalar_one_or_none()
+
     def get_by_id(self, submission_id: int) -> ActivitySubmission | None:
         return (
             self.db_session.execute(
