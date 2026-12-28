@@ -79,12 +79,26 @@ class CoursesService:
         )
         return role
 
+    def __assert_course_user_exists(self, course_id: int, user_id: int) -> CourseUser:
+        """The user is in the course, even if a teacher has not accepted them yet."""
+        course_user = self.course_users_repo.get_course_user(course_id, user_id)
+        self.__assert_or_else_raise_http_exception(
+            course_user is not None,
+            status.HTTP_403_FORBIDDEN,
+            "Couser user not found or does not have required permissions",
+        )
+        return course_user
+
     def __assert_course_user_exists_and_has_permissions(
         self, course_id: int, user_id: int, permissions: List[str] = []
     ) -> CourseUser:
+        """The user can act in the course: a teacher accepted them (or they are an admin) and their
+        role has the permissions."""
         course_user = self.course_users_repo.get_course_user(course_id, user_id)
         self.__assert_or_else_raise_http_exception(
-            (course_user is not None) and self.__has_course_user_permissions(course_user, permissions),
+            (course_user is not None)
+            and (course_user.accepted or course_user.user.is_admin)
+            and self.__has_course_user_permissions(course_user, permissions),
             status.HTTP_403_FORBIDDEN,
             "Couser user not found or does not have required permissions",
         )
@@ -290,7 +304,7 @@ class CoursesService:
         if new_course_user_data.role:
             role = self.__assert_role_exists(new_course_user_data.role)
         self.__assert_course_user_exists_and_has_permissions(course_id, current_user.id, ["user_manage"])
-        course_user = self.__assert_course_user_exists_and_has_permissions(course_id, user_id)
+        course_user = self.__assert_course_user_exists(course_id, user_id)
 
         self.course_users_repo.update_course_user(
             course_id, user_id, role.id if new_course_user_data.role else None, new_course_user_data.accepted
@@ -305,7 +319,8 @@ class CoursesService:
 
     def unenroll_course_user(self, course_id: int, current_user: User):
         self.__assert_course_exists(course_id)
-        self.__assert_course_user_exists_and_has_permissions(course_id, current_user.id)
+        # Someone still waiting to be accepted can withdraw their request.
+        self.__assert_course_user_exists(course_id, current_user.id)
 
         self.course_users_repo.delete_course_user(course_id=course_id, user_id=current_user.id)
 
@@ -313,7 +328,7 @@ class CoursesService:
         self.__assert_user_exists(user_id)
         self.__assert_course_exists(course_id)
         self.__assert_course_user_exists_and_has_permissions(course_id, current_user.id, ["user_manage"])
-        self.__assert_course_user_exists_and_has_permissions(course_id, user_id)
+        self.__assert_course_user_exists(course_id, user_id)
 
         self.course_users_repo.delete_course_user(course_id=course_id, user_id=user_id)
 
