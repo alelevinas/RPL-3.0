@@ -24,12 +24,14 @@ RPL-3.0/
 │   └── tests/
 │       ├── conftest.py            # Fixtures (in-memory SQLite)
 │       └── controller/            # API endpoint tests
+├── shared/                        # Code also used by the runner; rpl_activities/src/shared links here
 ├── rpl_activities/
 │   ├── src/                       # Same structure as rpl_users
 │   └── tests/
 │       ├── conftest.py
-│       └── controller/
-└── migrations/                    # Alembic DB migrations
+│       ├── controller/
+│       └── services/
+└── migrations/                    # SQL scripts, run by hand (see Database changes)
 ```
 
 ## Code Patterns
@@ -45,20 +47,53 @@ RPL-3.0/
 ## Running
 
 ```bash
-# Tests (uses SQLite in-memory, no external deps needed)
-python -m pytest
-
-# Dev servers
 fastapi run rpl_users/src/main.py --port 8000
 fastapi run rpl_activities/src/main.py --port 8001
 ```
 
-## Testing Conventions
+They need MySQL, RabbitMQ and environment variables. If you have the workspace repo, its `e2e/` folder
+starts everything in Docker; rebuild the image after each change, because it doesn't see your edits.
 
-- Tests use `TestClient` from FastAPI with SQLite in-memory databases.
-- Each test function gets a fresh DB via fixtures in `conftest.py`.
-- Activities tests import user fixtures from `rpl_users/tests/conftest.py` for cross-service test data.
-- Test files are in `tests/controller/` and follow `test_<resource>.py` naming.
+## Testing
+
+```bash
+pip install -r base_requirements.txt -r rpl_activities/extra_requirements.txt -r rpl_users/extra_requirements.txt
+python -m pytest rpl_activities     # 97 tests in December 2026
+python -m pytest rpl_users          # 92; can run at the same time as the other
+python -m pytest rpl_activities -k unit_tests
+```
+
+- Tests use FastAPI's `TestClient` and a fresh in-memory SQLite database each. Nothing else is needed.
+- Fixtures are in `conftest.py`. The Activities tests reuse the ones in `rpl_users/tests/conftest.py`, so
+  they go through real users and permissions.
+- For a bug, first write a test that fails because of it.
+- For anything with permissions, test each role: a student, a student not accepted yet, a teacher, and
+  someone from another course. Hiding a button in the web app protects nothing.
+- **SQLite hides transaction bugs.** In MySQL a session with an open transaction doesn't see what others
+  commit. For streams, polling or locking, also run the suite on MySQL: see [TESTING.md](TESTING.md).
+- No workflow runs these tests on a pull request, so run them yourself and write the result in the PR.
+
+## Database changes
+
+- Agree on the change with the maintainers before writing it.
+- Add a plain SQL script, `migrations/YYYY-MM_what_it_does.sql`, that says when to run it relative to the
+  deploy. Nothing runs it automatically. `migrations/alembic_context` is from an old, finished migration.
+- The API must keep working with the previous version of the web app, so add response fields as optional.
+
+## Things to know
+
+- Many responses subtract 3 hours from the stored UTC time, to give Argentina time. Follow what the
+  neighbouring fields do.
+- Inactive activities don't exist for students: use `verify_and_get_activity_visible_to`, not
+  `verify_and_get_activity`, in anything a student can call.
+- Creating an activity whose name already exists in that category returns the existing one, unchanged, to
+  protect from double clicks. Tests and scripts that create activities need unique names.
+- The result stream (`GET .../submissions/{id}/stream`) stays open while a submission runs. It must not
+  hold a database connection while it waits, or a full classroom uses up the pool.
+- `POST /submissions/requeueStuck` runs every few minutes and sends lost jobs again. A result can
+  arrive twice, and a graded submission must not go back to `PROCESSING`.
+- Hints for failed submissions come from `shared/mistake_patterns.json`. An AI provider is used only if
+  `OPENAI_API_KEY` or `OLLAMA_URL` is set, within `AI_HINTS_TIMEOUT_SECONDS`.
 
 ## Formatting and Linting
 
@@ -71,11 +106,7 @@ fastapi run rpl_activities/src/main.py --port 8001
 - **RPL-3.0-runner** receives jobs from Activities API via RabbitMQ and posts results back via HTTP.
 - API key auth for runner callbacks: `RUNNER_API_KEY` env var.
 
-## Agent Tasks
+## Merging
 
-Useful work an agent can do:
-- **Extend test coverage**: Many endpoints have basic tests; edge cases, error paths, and authorization checks need more coverage.
-- **Add type hints**: Some service functions lack return type annotations.
-- **Dependency updates**: Check for newer compatible versions of FastAPI, SQLAlchemy, Pydantic.
-- **Add API documentation**: FastAPI auto-generates OpenAPI docs, but endpoint descriptions and examples can be improved.
-- **Database migrations**: When modifying models, create Alembic migrations in `migrations/`.
+Merging into `main` of `reinvent-fiuba/RPL-3.0` deploys to production at once. Never merge without a
+maintainer's explicit OK.
