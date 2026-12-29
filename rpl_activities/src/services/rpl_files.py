@@ -57,6 +57,19 @@ class RPLFilesService:
             return {}
         return self.__get_displayable_files_only(extracted_rplfile, general_metadata_dict)
 
+    def __verify_files_visible_to(
+        self, rplfile_ids: list[int], course_id: int, current_course_user: CurrentCourseUser
+    ) -> None:
+        if self.activities_service.has_permission_to_manage(current_course_user):
+            visible_ids = self.rpl_files_repo.get_ids_in_course(rplfile_ids, course_id)
+        else:
+            visible_ids = self.rpl_files_repo.get_ids_visible_to_student(
+                rplfile_ids, course_id, current_course_user.user_id
+            )
+        if not set(rplfile_ids) <= visible_ids:
+            # Same answer as for a file that does not exist.
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="File not found")
+
     # ==============================================================================
 
     def get_raw_rplfile_for_runner(self, rplfile_id: int) -> Response:
@@ -73,25 +86,28 @@ class RPLFilesService:
         )
 
     def get_extracted_rplfile_for_teacher(
-        self, rplfile_id: int, current_course_user: CurrentCourseUser
+        self, course_id: int, rplfile_id: int, current_course_user: CurrentCourseUser
     ) -> ExtractedFilesDict:
         self.activities_service.verify_permission_to_manage(current_course_user)
+        self.__verify_files_visible_to([rplfile_id], course_id, current_course_user)
         return self.__get_extracted_rplfile(rplfile_id)
 
     def get_extracted_rplfile_for_student(
-        self, rplfile_id: int, current_course_user: CurrentCourseUser
+        self, course_id: int, rplfile_id: int, current_course_user: CurrentCourseUser
     ) -> ExtractedFilesDict:
         self.activities_service.verify_permission_to_view(current_course_user)
+        self.__verify_files_visible_to([rplfile_id], course_id, current_course_user)
         return self.__get_extracted_rplfile_for_student(rplfile_id)
 
     def get_multiple_extracted_rplfiles_for_student(
-        self, raw_rplfiles_ids: str, current_course_user: CurrentCourseUser
+        self, course_id: int, raw_rplfiles_ids: str, current_course_user: CurrentCourseUser
     ) -> list[ExtractedFilesDict]:
         self.activities_service.verify_permission_to_view(current_course_user)
         try:
             rplfiles_ids: list[int] = [int(rplfile_id) for rplfile_id in raw_rplfiles_ids.split(",")]
         except ValueError:
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid RPL file IDs format")
+        self.__verify_files_visible_to(rplfiles_ids, course_id, current_course_user)
         extracted_rplfiles: list[ExtractedFilesDict] = []
         for rplfile_id in rplfiles_ids:
             extracted_rplfile = self.__get_extracted_rplfile_for_student(rplfile_id)
