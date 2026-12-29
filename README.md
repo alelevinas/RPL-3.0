@@ -1,58 +1,77 @@
-# RPL-3.0 (Backend)
+# RPL-3.0
 
-The RPL-3.0 backend consists of two primary microservices built with FastAPI and SQLAlchemy.
+The two APIs behind RPL, where university students solve programming exercises and get them graded
+automatically. Built with FastAPI, SQLAlchemy and MySQL.
 
-## Services
+- **Users API** (`rpl_users`): accounts, log-in, courses and their members.
+- **Activities API** (`rpl_activities`): activities, tests, files, submissions and statistics. It sends the
+  submissions to [the runner](https://github.com/reinvent-fiuba/RPL-3.0-runner) through RabbitMQ.
 
-- **RPL Users API (Port 8000):** Manages users, roles, and courses.
-- **RPL Activities API (Port 8001):** Manages activities, categories, and student submissions.
+The web app is [RPL-3.0-web](https://github.com/reinvent-fiuba/RPL-3.0-web).
 
-## Setup
+## Set up
 
-### Prerequisites
-
-- MySQL 8.4
-- RabbitMQ 3.13
-- Python 3.13
-
-### Local Development
-
-Requires `.env` files in `rpl_users/` and `rpl_activities/` — see the workspace [README](../README.md) for the full setup guide including infrastructure and DB seeding.
-
-1.  **Install dependencies:**
-    ```bash
-    pyenv exec pip install -r base_requirements.txt \
-      -r rpl_activities/extra_requirements.txt \
-      -r rpl_users/extra_requirements.txt
-    ```
-
-2.  **Start Users API:**
-    ```bash
-    pyenv exec python -m dotenv -f rpl_users/.env run -- \
-      python -m uvicorn rpl_users.src.main:app \
-      --host 0.0.0.0 --port 8000 --reload --reload-dir rpl_users/src
-    ```
-
-3.  **Start Activities API:**
-    ```bash
-    pyenv exec python -m dotenv -f rpl_activities/.env run -- \
-      python -m uvicorn rpl_activities.src.main:app \
-      --host 0.0.0.0 --port 8001 --reload --reload-dir rpl_activities/src
-    ```
-
-## Database
-
-Schema is managed via SQLAlchemy ORM models. On a fresh database, use `create_all()` (see workspace README). The legacy Alembic scripts under `migrations/` target an existing production database and should not be run on a fresh local setup.
-
-## AI Hinting
-
-The backend includes an AI-powered hinting engine that assists students on failed submissions.
-Configure `OPENAI_API_KEY` or `OLLAMA_URL` in the `.env` file to activate.
-
-## Testing
-
-Run tests with `pytest`:
+You need Python 3.13. The tests need nothing else:
 
 ```bash
+python -m venv venv && source venv/bin/activate
+pip install -r base_requirements.txt -r rpl_activities/extra_requirements.txt -r rpl_users/extra_requirements.txt
 python -m pytest
 ```
+
+## Run
+
+Both APIs need MySQL 8.4, with a database for each one. The Activities API also needs RabbitMQ 3.13.
+
+1. Copy the example settings and put in your own values:
+
+   ```bash
+   cp rpl_users/.env.example rpl_users/.env
+   cp rpl_activities/.env.example rpl_activities/.env
+   ```
+
+2. Create the tables, in empty databases:
+
+   ```bash
+   python -m dotenv -f rpl_users/.env run -- python -c "from rpl_users.src.main import app; from rpl_users.src.deps.database import engine; from rpl_users.src.repositories.models.base_model import Base; Base.metadata.create_all(engine)"
+   python -m dotenv -f rpl_activities/.env run -- python -c "from rpl_activities.src.main import app; from rpl_activities.src.deps.database import engine; from rpl_activities.src.repositories.models.base_model import Base; Base.metadata.create_all(engine)"
+   ```
+
+3. Start each one in its own terminal:
+
+   ```bash
+   uvicorn rpl_users.src.main:app --port 8000 --reload --reload-dir rpl_users/src
+   uvicorn rpl_activities.src.main:app --port 8001 --reload --reload-dir rpl_activities/src
+   ```
+
+The new databases have no users, roles or courses. The team's workspace repo starts the whole system in
+Docker with test data, which is easier.
+
+The values in each `.env` win over the ones in your terminal, unless `FASTAPI_PRODUCTION_PROFILE` is set.
+
+Each API describes its routes at `/docs`.
+
+| Setting | API | What it is |
+| --- | --- | --- |
+| `DB_URL` | both | Its database, such as `mysql+pymysql://user:password@localhost:3306/rpl_users` |
+| `JWT_SECRET`, `JWT_ALGORITHM`, `JWT_EXPIRE_MINUTES` | Users | How log-in tokens are signed, and how long they last |
+| `FRONTEND_URL` | Users | The web app's address, for the links in emails |
+| `SMTP_SERVER`, `SMTP_PORT`, `RPL_HELP_EMAIL_USER`, `RPL_HELP_EMAIL_PASSWORD` | Users | The account that sends the emails |
+| `ACTIVITIES_API_URL`, `USERS_API_URL` | one each | The other API's address, without `/api/v3` |
+| `QUEUE_URL` | Activities | RabbitMQ, such as `amqp://guest:guest@localhost:5672` |
+| `RUNNER_API_KEY` | Activities | The key the runner's worker uses. It must match its `API_KEY` |
+| `OPENAI_API_KEY` or `OLLAMA_URL` | Activities | Optional. See below |
+
+## Database changes
+
+Changes are SQL scripts in [`migrations/`](migrations/README.md), run by hand. Deploying doesn't run them.
+
+## Hints
+
+A failed submission gets a hint in Spanish when its error matches one of the patterns in
+`shared/mistake_patterns.json`. With `OPENAI_API_KEY` or `OLLAMA_URL` set, an AI model writes hints as well.
+That sends the error output and the activity's statement to the provider.
+
+## More
+
+[AGENTS.md](AGENTS.md) explains how the code is organized, how to test it and what to know before changing it.

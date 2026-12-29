@@ -1,3 +1,15 @@
+# Database changes
+
+One SQL script per change, named `YYYY-MM_what_it_does.sql`. Each script says when to run it relative to the
+deploy. They are run by hand; deploying doesn't run them.
+
+| Script | Database | When |
+| --- | --- | --- |
+| [`2026-12_add_ai_hint.sql`](2026-12_add_ai_hint.sql) | `rpl_activities` | Before deploying the API that shows hints |
+
+What follows documents the earlier move to MySQL 8.4 and utf8mb4, which is finished. `alembic_context/` and
+`sqlacodegen/` were for that. Don't run them on a new database.
+
 ## Plan de migración
 
 > [!WARNING]\

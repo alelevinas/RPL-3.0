@@ -24,7 +24,7 @@ RPL-3.0/
 │   └── tests/
 │       ├── conftest.py            # Fixtures (in-memory SQLite)
 │       └── controller/            # API endpoint tests
-├── shared/                        # Code also used by the runner; rpl_activities/src/shared links here
+├── shared/                        # Code also used by the runner; src/shared in each API links here
 ├── rpl_activities/
 │   ├── src/                       # Same structure as rpl_users
 │   └── tests/
