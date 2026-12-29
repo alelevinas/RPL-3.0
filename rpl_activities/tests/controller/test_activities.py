@@ -769,3 +769,51 @@ def test_update_unit_tests_for_activity_that_didnt_have_any_returns_not_found(
         json=data,
     )
     assert response.status_code == status.HTTP_404_NOT_FOUND
+
+
+def test_an_inactive_activity_is_not_found_for_students(
+    activities_api_client: TestClient,
+    example_inactive_activity: Activity,
+    example_submission_raw_data,
+    regular_auth_headers,
+    admin_auth_headers,
+):
+    url = f"/api/v3/courses/1/activities/{example_inactive_activity.id}"
+    files_url = f"/api/v3/courses/1/extractedRPLFileForStudent/{example_inactive_activity.starting_rplfile_id}"
+    assert activities_api_client.get(url, headers=regular_auth_headers).status_code == 404
+    assert activities_api_client.get(files_url, headers=regular_auth_headers).status_code == 404
+    submitted = activities_api_client.post(
+        f"{url}/submissions", files=example_submission_raw_data, headers=regular_auth_headers
+    )
+    assert submitted.status_code == 404
+    assert activities_api_client.get(url, headers=admin_auth_headers).status_code == 200
+    assert activities_api_client.get(files_url, headers=admin_auth_headers).status_code == 200
+
+
+def test_delete_unit_tests(
+    activities_api_client: TestClient,
+    activities_api_dbsession,
+    example_activity: Activity,
+    example_submission: ActivitySubmission,
+    regular_auth_headers,
+    admin_auth_headers,
+):
+    url = f"/api/v3/courses/1/activities/{example_activity.id}/unittests"
+    rplfile_id = example_activity.unit_test_suite.test_rplfile_id
+    assert activities_api_client.delete(url, headers=regular_auth_headers).status_code == 403
+
+    response = activities_api_client.delete(url, headers=admin_auth_headers)
+    assert response.status_code == 200
+    assert response.json()["activity_unit_tests_content"] == ""
+    assert response.json()["is_io_tested"] is True
+    assert activities_api_dbsession.get(RPLFile, rplfile_id) is None
+    assert activities_api_client.delete(url, headers=admin_auth_headers).status_code == 404
+
+    # Past submissions can still be read, and tests added again.
+    past = activities_api_client.get(
+        f"/api/v3/courses/1/activities/{example_activity.id}/submissions", headers=regular_auth_headers
+    )
+    assert past.status_code == 200
+    again = activities_api_client.post(url, json={"unit_tests_code": "// new"}, headers=admin_auth_headers)
+    assert again.status_code == 201
+    assert again.json()["activity_unit_tests_content"] == "// new"

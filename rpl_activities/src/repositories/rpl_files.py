@@ -39,10 +39,10 @@ class RPLFilesRepository(BaseRepository):
         }
 
     def get_ids_visible_to_student(self, file_ids: List[int], course_id: int, user_id: int) -> set[int]:
-        """Which of these files a student of the course may read: an activity's starting files, their
+        """Which of these files a student of the course may read: an active activity's starting files, their
         own submissions and, once they marked their own definitive solution, everyone else's."""
         starting = sa.select(Activity.starting_rplfile_id).where(
-            Activity.course_id == course_id, Activity.starting_rplfile_id.in_(file_ids)
+            Activity.course_id == course_id, Activity.active == True, Activity.starting_rplfile_id.in_(file_ids)
         )
         activities_with_own_final = sa.select(ActivitySubmission.activity_id).where(
             ActivitySubmission.user_id == user_id, ActivitySubmission.is_final_solution == True

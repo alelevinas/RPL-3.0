@@ -146,6 +146,20 @@ class TestsService:
         )
         return self._build_activity_response_dto(activity)
 
+    def delete_unit_test_suite_for_activity(
+        self, current_course_user: CurrentCourseUser, course_id: int, activity_id: int
+    ) -> ActivityResponseDTO:
+        self._verify_permission_to_manage(current_course_user)
+        activity = self._verify_and_get_activity(course_id, activity_id)
+        unit_test_suite = self.tests_repo.get_unit_test_suite_by_activity_id(activity.id)
+        if not unit_test_suite:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Unit tests not found")
+        # First, so that no submission is graded with a suite that is already gone.
+        activity = self.activities_repo.enable_iotest_mode_for_activity(activity)
+        self.tests_repo.delete_unit_test_suite(unit_test_suite)
+        self.activities_repo.db_session.refresh(activity)
+        return self._build_activity_response_dto(activity)
+
     # ====================== MANAGING - ALL TESTS ====================== #
 
     def clone_all_activity_tests(

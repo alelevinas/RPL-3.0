@@ -17,7 +17,8 @@ class SubmissionCreationRequestDTO(BaseModel):
 
 
 class AllFinalSubmissionsResponseDTO(BaseModel):
-    submission_rplfile_ids: List[int]
+    submission_rplfile_ids: List[int]  # the current user's come first
+    own_submission_rplfile_ids: List[int] = []  # old data may hold more than one
 
 
 class IOTestRunResultDTO(BaseModel):

@@ -151,7 +151,9 @@ def test_a_student_reads_others_definitive_solutions_only_after_marking_their_ow
 
     assert get_file_as_student(activities_api_client, 1, others, regular_auth_headers) == 200
     listed = activities_api_client.get(list_url, headers=regular_auth_headers).json()
-    assert sorted(listed["submission_rplfile_ids"]) == [1, 2]
+    # Their own comes first, even if someone else marked theirs before.
+    assert listed["submission_rplfile_ids"] == [example_basic_rplfiles[0].id, others.id]
+    assert listed["own_submission_rplfile_ids"] == [example_basic_rplfiles[0].id]
 
 
 def test_files_of_another_course_are_not_found_for_students_or_teachers(

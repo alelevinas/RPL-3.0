@@ -198,7 +198,9 @@ class SubmissionsService:
         current_course_user: CurrentCourseUser,
     ) -> SubmissionWithMetadataOnlyResponseDTO:
         self.activities_service.verify_permission_to_submit(current_course_user)
-        activity = self.activities_service.verify_and_get_activity(course_id, activity_id)
+        activity = self.activities_service.verify_and_get_activity_visible_to(
+            current_course_user, course_id, activity_id
+        )
         submission = self.submissions_repo.create_submission_for_activity(
             new_submission_data, activity, current_course_user
         )
@@ -254,7 +256,9 @@ class SubmissionsService:
         self, course_id: int, activity_id: int, current_course_user: CurrentCourseUser
     ) -> AllFinalSubmissionsResponseDTO:
         self.activities_service.verify_permission_to_submit(current_course_user)
-        self.activities_service.verify_and_get_activity(course_id, activity_id)
+        self.activities_service.verify_and_get_activity_visible_to(
+            current_course_user, course_id, activity_id
+        )
         if not self.activities_service.has_permission_to_manage(
             current_course_user
         ) and not self.submissions_repo.get_final_submission_by_current_user_from_activity(
@@ -265,10 +269,11 @@ class SubmissionsService:
                 detail="Mark your own definitive solution to see the others",
             )
         final_submissions = self.submissions_repo.get_all_final_submissions_for_activity(activity_id)
-        if not final_submissions:
-            return AllFinalSubmissionsResponseDTO(submission_rplfile_ids=[])
-        submission_rplfile_ids = [submission.solution_rplfile_id for submission in final_submissions]
-        return AllFinalSubmissionsResponseDTO(submission_rplfile_ids=submission_rplfile_ids)
+        own_ids = [s.solution_rplfile_id for s in final_submissions if s.user_id == current_course_user.user_id]
+        others_ids = [s.solution_rplfile_id for s in final_submissions if s.user_id != current_course_user.user_id]
+        return AllFinalSubmissionsResponseDTO(
+            submission_rplfile_ids=own_ids + others_ids, own_submission_rplfile_ids=own_ids
+        )
 
     def get_submission_execution_result(
         self, course_id: int, submission_id: int, current_course_user: CurrentCourseUser

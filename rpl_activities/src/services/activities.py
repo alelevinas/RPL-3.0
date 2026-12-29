@@ -66,6 +66,15 @@ class ActivitiesService:
             )
         return activity
 
+    def verify_and_get_activity_visible_to(
+        self, current_course_user: CurrentCourseUser, course_id: int, activity_id: int
+    ) -> Activity:
+        """An inactive activity only exists for those who manage the course's activities."""
+        activity = self.verify_and_get_activity(course_id, activity_id)
+        if not activity.active and not self.has_permission_to_manage(current_course_user):
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Activity not found")
+        return activity
+
     # ====================== PRIVATE - QUERYING ====================== #
 
     def __get_all_activities_for_user_depending_on_permission(
@@ -175,7 +184,7 @@ class ActivitiesService:
         self, current_course_user: CurrentCourseUser, course_id: int, activity_id: int
     ) -> ActivityResponseDTO:
         self.verify_permission_to_view(current_course_user)
-        activity = self.verify_and_get_activity(course_id, activity_id)
+        activity = self.verify_and_get_activity_visible_to(current_course_user, course_id, activity_id)
         return self.build_activity_response_dto(activity)
 
     # ====================== PRIVATE - MANAGING ====================== #
