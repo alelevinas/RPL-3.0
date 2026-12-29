@@ -20,7 +20,6 @@ from rpl_activities.src.dtos.submission_dtos import (
 )
 from rpl_activities.src.repositories.submissions import SubmissionsRepository
 from rpl_activities.src.repositories.activity_tests import TestsRepository
-from rpl_activities.src.repositories.common_mistakes import CommonMistakesRepository
 from rpl_activities.src.repositories.models.activity_submission import ActivitySubmission
 from rpl_activities.src.repositories.models import aux_models
 from rpl_activities.src.services.activities import ActivitiesService
@@ -63,7 +62,6 @@ class SubmissionsService:
     def __init__(self, db_session, mq_sender: MQSender | None = None):
         self.submissions_repo = SubmissionsRepository(db_session)
         self.tests_repo = TestsRepository(db_session)
-        self.common_mistakes_repo = CommonMistakesRepository(db_session)
         self.activities_service = ActivitiesService(db_session)
         self.ai_hints_service = AIHintsService()
         self.mistake_matcher = MistakeMatcher()
@@ -382,14 +380,11 @@ class SubmissionsService:
         if not error_content:
             return None
 
-        # 1. Common mistake patterns: the database's for this language, or the bundled ones when
-        # the database has none (the table starts empty outside the dev seed).
-        db_patterns = self.common_mistakes_repo.get_all_for_language(submission.activity.language)
+        # 1. Common mistakes, from shared/mistake_patterns.json.
         common_mistakes = self.mistake_matcher.match(
             language=submission.activity.language,
             output=error_content,
             exit_code=getattr(new_execution_log_data, "tests_execution_exit_code", None),  # the runner sends none yet
-            custom_patterns=db_patterns or None,
         )
         hints = [m["hint"] for m in common_mistakes]
 

@@ -30,7 +30,7 @@ Proposed improvements for the RPL-3.0 backend.
     *   **C: 2 | R: 1**
 
 ## 4. Features & AI
-*   **Mistake Mapping Table:** Create a new `common_mistakes` DB table linking language-specific regex patterns (from Runner) to localized, student-friendly hints (e.g., "Memory Leak" -> "Make sure to free() your pointers").
+*   **Mistake Mapping Table:** Done with `shared/mistake_patterns.json`. A DB table is only worth it once teachers can edit the hints. It links language-specific regex patterns (from Runner) to localized, student-friendly hints (e.g., "Memory Leak" -> "Make sure to free() your pointers").
     *   **C: 3 | R: 2**
 *   **AI Hinting:** Integrate a lightweight LLM (via Ollama or API) that takes failed compilation output and suggests a "hint" (not code) to help students debug their errors.
     *   **C: 4 | R: 3**

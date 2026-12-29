@@ -23,29 +23,18 @@ class MistakeMatcher:
         with open(self.patterns_path, 'r') as f:
             return json.load(f)
 
-    def match(self, language, output, exit_code=None, custom_patterns=None):
+    def match(self, language, output, exit_code=None):
         """
         Matches Runner output against patterns and returns a list of hints.
         """
         hints = []
-        patterns_to_use = custom_patterns if custom_patterns is not None else self.patterns
-        for p in patterns_to_use:
-            # Handle both dictionary (JSON) and object (SQLAlchemy model) patterns
-            p_lang = p['language'] if isinstance(p, dict) else p.language
-            if p_lang == language:
-                p_pattern = p.get('pattern') if isinstance(p, dict) else p.pattern
-                p_exit_code = p.get('exit_code') if isinstance(p, dict) else p.exit_code
-                p_id = p.get('id') if isinstance(p, dict) else p.id
-                p_hint = p.get('hint') if isinstance(p, dict) else p.hint
-                p_category = p.get('category', 'unknown') if isinstance(p, dict) else p.category
-
-                match_regex = re.search(p_pattern, output) if p_pattern else True
-                match_exit = (p_exit_code == exit_code) if p_exit_code is not None else True
-                
-                if match_regex and match_exit:
-                    hints.append({
-                        "id": p_id,
-                        "hint": p_hint,
-                        "category": p_category
-                    })
+        for p in self.patterns:
+            if p["language"] != language:
+                continue
+            pattern, expected_exit_code = p.get("pattern"), p.get("exit_code")
+            if pattern and not re.search(pattern, output):
+                continue
+            if expected_exit_code is not None and expected_exit_code != exit_code:
+                continue
+            hints.append({"id": p.get("id"), "hint": p.get("hint"), "category": p.get("category", "unknown")})
         return hints
