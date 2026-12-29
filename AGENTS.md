@@ -58,7 +58,7 @@ starts everything in Docker; rebuild the image after each change, because it doe
 
 ```bash
 pip install -r base_requirements.txt -r rpl_activities/extra_requirements.txt -r rpl_users/extra_requirements.txt
-python -m pytest rpl_activities     # 97 tests in December 2026
+python -m pytest rpl_activities     # 102 tests in December 2026
 python -m pytest rpl_users          # 92; can run at the same time as the other
 python -m pytest rpl_activities -k unit_tests
 ```
