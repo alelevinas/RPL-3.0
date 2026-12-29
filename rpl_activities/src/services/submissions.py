@@ -399,7 +399,7 @@ class SubmissionsService:
         ai_hint = self.ai_hints_service.generate_hint(
             language=submission.activity.language,
             error_output=truncated_error,
-            activity_description=submission.activity.description,
+            activity_description=submission.activity.description or "",
         )
         if ai_hint:
             hints.append(ai_hint)

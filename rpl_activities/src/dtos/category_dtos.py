@@ -15,7 +15,7 @@ class CategoryResponseDTO(BaseModel):
 
 class CategoryCreationRequestDTO(BaseModel):
     name: str
-    description: str
+    description: str = ""
 
 
 class CategoryUpdateRequestDTO(BaseModel):

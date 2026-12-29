@@ -262,6 +262,33 @@ def test_create_activity_as_teacher_success(
     assert response_data["starting_rplfile_id"] is not None
 
 
+def test_an_activity_without_description_does_not_break_the_course(
+    activities_api_client: TestClient,
+    example_category: ActivityCategory,
+    examples_of_starting_files_raw_data: ExamplesOfStartingFilesRawData,
+    admin_auth_headers,
+):
+    course_url = f"/api/v3/courses/{example_category.course_id}"
+    created = activities_api_client.post(
+        f"{course_url}/activities",
+        headers=admin_auth_headers,
+        data={"name": "test", "points": 2, "language": "python", "category_id": example_category.id},
+        files=examples_of_starting_files_raw_data["python"],
+    )
+    assert created.status_code == status.HTTP_201_CREATED
+    assert created.json()["description"] == ""
+
+    response = activities_api_client.get(f"{course_url}/activities", headers=admin_auth_headers)
+    assert response.status_code == status.HTTP_200_OK
+    assert created.json()["id"] in [activity["id"] for activity in response.json()]
+
+    category = activities_api_client.post(
+        f"{course_url}/activityCategories", headers=admin_auth_headers, json={"name": "no description"}
+    )
+    assert category.status_code == status.HTTP_201_CREATED
+    assert category.json()["description"] == ""
+
+
 def test_create_activity_as_student_forbidden(
     activities_api_client: TestClient,
     example_category: ActivityCategory,
