@@ -2,6 +2,7 @@ from datetime import datetime
 from fastapi.testclient import TestClient
 from fastapi import status
 from sqlalchemy.orm import Session
+import pytest
 import logging
 
 from rpl_activities.src.repositories.models import aux_models
@@ -323,3 +324,87 @@ def test_cannot_mark_someone_elses_submission_or_one_of_another_activity(
     example_submission.user_id = 99
     activities_api_dbsession.commit()
     assert mark_as_final(activities_api_client, example_submission, regular_auth_headers) == 403
+
+
+def test_a_result_with_very_long_texts_is_saved_shortened(
+    activities_api_client: TestClient,
+    activities_api_dbsession,
+    example_unit_test_suite: UnitTestSuite,
+    example_submission,
+    admin_auth_headers: dict[str, str],
+):
+    """A failing Go test printed 11 MB. MySQL refused it, so the submission stayed in PROCESSING."""
+    long_text = "inicio " + "ñ😀" * 500_000 + " final"
+    response = activities_api_client.post(
+        f"/api/v3/submissions/{example_submission.id}/execLog",
+        json={
+            "tests_execution_result_status": "OK",
+            "tests_execution_stage": "COMPLETE",
+            "tests_execution_exit_message": long_text,
+            "tests_execution_stderr": long_text,
+            "tests_execution_stdout": long_text,
+            "unit_test_suite_result_summary": {
+                "amount_passed": 1,
+                "amount_failed": 1,
+                "amount_errored": 0,
+                "single_test_reports": [
+                    {"name": long_text, "status": "FAILED", "messages": long_text},
+                    {"name": "TestCorto", "status": "PASSED", "messages": "todo bien"},
+                ],
+            },
+        },
+        headers=admin_auth_headers,
+    )
+    assert response.status_code == status.HTTP_201_CREATED, response.text
+    activities_api_dbsession.refresh(example_submission)
+    assert example_submission.status == "FAILURE"
+
+    log = example_submission.tests_execution_log
+    long_run, short_run = log.unit_test_runs
+    for text in (log.stderr, log.stdout, long_run.error_messages):
+        assert len(text.encode()) <= 65_535  # a MySQL TEXT column
+        assert text.startswith("inicio") and text.endswith("final")
+        assert "[... texto recortado ...]" in text
+    for name in (log.exit_message, long_run.test_name):
+        assert len(name) <= 255
+        assert name.startswith("inicio") and name.endswith("final")
+    assert (short_run.test_name, short_run.error_messages) == ("TestCorto", "todo bien")
+
+
+def test_long_student_output_is_shortened_and_does_not_pass(
+    activities_api_client: TestClient,
+    activities_api_dbsession,
+    example_activity_with_io_tests: Activity,
+    example_io_tests: list[IOTest],
+    example_submission,
+    admin_auth_headers: dict[str, str],
+):
+    example_submission.activity_id = example_activity_with_io_tests.id
+    activities_api_dbsession.commit()
+    response = activities_api_client.post(
+        f"/api/v3/submissions/{example_submission.id}/execLog",
+        json={
+            "tests_execution_result_status": "OK",
+            "tests_execution_stage": "COMPLETE",
+            "tests_execution_exit_message": "Completed all stages",
+            "tests_execution_stderr": "",
+            "tests_execution_stdout": "",
+            "all_student_only_outputs_from_iotests_runs": ["x" * 100_000 for _ in example_io_tests],
+        },
+        headers=admin_auth_headers,
+    )
+    assert response.status_code == status.HTTP_201_CREATED, response.text
+    activities_api_dbsession.refresh(example_submission)
+    assert example_submission.status == "FAILURE"
+    runs = example_submission.tests_execution_log.io_test_runs
+    assert len(runs) == len(example_io_tests)
+    for run in runs:
+        assert len(run.run_output) <= 10_000
+
+
+@pytest.mark.parametrize("length", [0, 9_999, 10_000])
+def test_texts_that_fit_are_not_changed(length):
+    from rpl_activities.src.repositories.activity_tests import shorten
+
+    assert shorten("a" * length) == "a" * length
+    assert shorten(None) is None
