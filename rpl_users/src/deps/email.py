@@ -33,7 +33,7 @@ class EmailHandler:
             with smtplib.SMTP_SSL(SMTP_SERVER, SMTP_PORT, context=context) as server:
                 server.login(RPL_HELP_EMAIL_USER, RPL_HELP_EMAIL_PASSWORD)
                 server.send_message(msg)
-        except smtplib.SMTPException as e:
+        except (smtplib.SMTPException, OSError) as e:  # OSError: the mail server cannot be reached
             logging.getLogger("uvicorn.error").error(f"Failed to send email to {to_address}. Error: {e}")
 
     # ==============================================================================

@@ -289,3 +289,44 @@ def test_a_successful_submission_gets_no_hint(
     assert example_submission.status == "SUCCESS"
     generate_hint.assert_not_called()
     assert example_submission.ai_hint is None
+
+
+def mark_as_final(client: TestClient, submission: ActivitySubmission, headers, activity_id: int | None = None):
+    activity_id = activity_id or submission.activity_id
+    return client.put(
+        f"/api/v3/courses/1/activities/{activity_id}/submissions/{submission.id}/final", headers=headers
+    ).status_code
+
+
+def test_mark_a_successful_submission_as_definitive_only_once(
+    activities_api_client: TestClient,
+    activities_api_dbsession: Session,
+    example_submission: ActivitySubmission,
+    example_failed_submission: ActivitySubmission,
+    regular_auth_headers,
+):
+    assert mark_as_final(activities_api_client, example_failed_submission, regular_auth_headers) == 409
+    example_submission.status = aux_models.SubmissionStatus.SUCCESS
+    example_failed_submission.status = aux_models.SubmissionStatus.SUCCESS
+    activities_api_dbsession.commit()
+
+    assert mark_as_final(activities_api_client, example_submission, regular_auth_headers) == 200
+    assert mark_as_final(activities_api_client, example_submission, regular_auth_headers) == 200
+    assert mark_as_final(activities_api_client, example_failed_submission, regular_auth_headers) == 409
+
+
+def test_cannot_mark_someone_elses_submission_or_one_of_another_activity(
+    activities_api_client: TestClient,
+    activities_api_dbsession: Session,
+    example_submission: ActivitySubmission,
+    regular_auth_headers,
+    admin_auth_headers,
+):
+    example_submission.status = aux_models.SubmissionStatus.SUCCESS
+    activities_api_dbsession.commit()
+    assert mark_as_final(activities_api_client, example_submission, admin_auth_headers) == 403
+    assert mark_as_final(activities_api_client, example_submission, regular_auth_headers, activity_id=99) == 404
+
+    example_submission.user_id = 99
+    activities_api_dbsession.commit()
+    assert mark_as_final(activities_api_client, example_submission, regular_auth_headers) == 403

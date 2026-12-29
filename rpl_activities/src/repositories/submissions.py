@@ -244,6 +244,9 @@ class SubmissionsRepository(BaseRepository):
                     ActivitySubmission.user_id == current_course_user.user_id,
                     ActivitySubmission.is_final_solution == True,
                 )
+                # Old data may hold more than one.
+                .order_by(ActivitySubmission.id.desc())
+                .limit(1)
             )
             .scalars()
             .one_or_none()

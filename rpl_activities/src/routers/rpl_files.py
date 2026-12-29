@@ -18,14 +18,14 @@ def get_raw_rplfile(rplfile_id: int, runner_auth: RunnerAuthDependency, db: DBSe
 def get_extracted_rplfile(
     course_id: int, rplfile_id: int, current_course_user: CurrentCourseUserDependency, db: DBSessionDependency
 ):
-    return RPLFilesService(db).get_extracted_rplfile_for_teacher(rplfile_id, current_course_user)
+    return RPLFilesService(db).get_extracted_rplfile_for_teacher(course_id, rplfile_id, current_course_user)
 
 
 @router.get("/courses/{course_id}/extractedRPLFileForStudent/{rplfile_id}")
 def get_extracted_rplfile_for_student(
     course_id: int, rplfile_id: int, current_course_user: CurrentCourseUserDependency, db: DBSessionDependency
 ):
-    return RPLFilesService(db).get_extracted_rplfile_for_student(rplfile_id, current_course_user)
+    return RPLFilesService(db).get_extracted_rplfile_for_student(course_id, rplfile_id, current_course_user)
 
 
 @router.get("/courses/{course_id}/extractedRPLFilesForStudent/{rplfiles_ids}")
@@ -35,4 +35,6 @@ def get_multiple_extracted_rplfiles_for_student(
     current_course_user: CurrentCourseUserDependency,
     db: DBSessionDependency,
 ):
-    return RPLFilesService(db).get_multiple_extracted_rplfiles_for_student(rplfiles_ids, current_course_user)
+    return RPLFilesService(db).get_multiple_extracted_rplfiles_for_student(
+        course_id, rplfiles_ids, current_course_user
+    )

@@ -211,7 +211,30 @@ class SubmissionsService:
         self, course_id: int, activity_id: int, submission_id: int, current_course_user: CurrentCourseUser
     ) -> SubmissionWithMetadataOnlyResponseDTO:
         self.activities_service.verify_permission_to_submit(current_course_user)
-        submission = self.__verify_and_get_submission(submission_id)
+        submission = self.__verify_and_get_submission_visible_to(
+            course_id, submission_id, current_course_user
+        )
+        if submission.activity_id != activity_id:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND, detail=f"Submission with id {submission_id} not found."
+            )
+        if submission.user_id != current_course_user.user_id:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Only its author can mark a submission as definitive",
+            )
+        if submission.status != aux_models.SubmissionStatus.SUCCESS:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT, detail="Only a successful submission can be definitive"
+            )
+        current_final = self.submissions_repo.get_final_submission_by_current_user_from_activity(
+            activity_id, current_course_user
+        )
+        if current_final and current_final.id != submission.id:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="This activity already has a definitive solution",
+            )
         updated_submission = self.submissions_repo.mark_submission_as_final_solution(submission)
         return self.__build_submission_with_metadata_only_response(updated_submission)
 
@@ -233,6 +256,16 @@ class SubmissionsService:
         self, course_id: int, activity_id: int, current_course_user: CurrentCourseUser
     ) -> AllFinalSubmissionsResponseDTO:
         self.activities_service.verify_permission_to_submit(current_course_user)
+        self.activities_service.verify_and_get_activity(course_id, activity_id)
+        if not self.activities_service.has_permission_to_manage(
+            current_course_user
+        ) and not self.submissions_repo.get_final_submission_by_current_user_from_activity(
+            activity_id, current_course_user
+        ):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Mark your own definitive solution to see the others",
+            )
         final_submissions = self.submissions_repo.get_all_final_submissions_for_activity(activity_id)
         if not final_submissions:
             return AllFinalSubmissionsResponseDTO(submission_rplfile_ids=[])
@@ -366,7 +399,7 @@ class SubmissionsService:
         ai_hint = self.ai_hints_service.generate_hint(
             language=submission.activity.language,
             error_output=truncated_error,
-            activity_description=submission.activity.description,
+            activity_description=submission.activity.description or "",
         )
         if ai_hint:
             hints.append(ai_hint)
