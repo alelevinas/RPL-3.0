@@ -158,14 +158,33 @@ def test_saving_a_failed_result_succeeds_and_stores_a_hint(
 ):
     """A failed result used to make the endpoint 500 in the hint step (the runner sends no exit
     code), after the result was already saved, so the runner retried and ran it again."""
-    from rpl_activities.src.repositories.models.common_mistakes import CommonMistake
-
-    activities_api_dbsession.add(
-        CommonMistake(language=example_submission.activity.language, pattern="expected ';'",
-                      exit_code=None, hint="Check for a missing semicolon.", category="syntax")
+    response = activities_api_client.post(
+        f"/api/v3/submissions/{example_submission.id}/execLog",
+        json={
+            "tests_execution_result_status": "ERROR",
+            "tests_execution_stage": "RUN",
+            "tests_execution_exit_message": "Error en Running. Codigo Error 139",
+            "tests_execution_stderr": "Segmentation fault (core dumped)",
+            "tests_execution_stdout": "",
+        },
+        headers=admin_auth_headers,  # any bearer token: runner auth is overridden in tests
     )
-    activities_api_dbsession.commit()
+    assert response.status_code == status.HTTP_201_CREATED, response.text
+    activities_api_dbsession.refresh(example_submission)
+    assert example_submission.status == "RUNTIME_ERROR"
+    assert "memoria que no te pertenece" in example_submission.ai_hint
 
+
+def test_an_error_without_a_known_pattern_gets_no_hint_without_an_ai_provider(
+    activities_api_client: TestClient,
+    activities_api_dbsession,
+    example_unit_test_suite: UnitTestSuite,
+    example_submission,
+    admin_auth_headers: dict[str, str],
+    monkeypatch,
+):
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+    monkeypatch.delenv("OLLAMA_URL", raising=False)
     response = activities_api_client.post(
         f"/api/v3/submissions/{example_submission.id}/execLog",
         json={
@@ -175,12 +194,12 @@ def test_saving_a_failed_result_succeeds_and_stores_a_hint(
             "tests_execution_stderr": "main.c:1:26: error: expected ';' before '}' token",
             "tests_execution_stdout": "",
         },
-        headers=admin_auth_headers,  # any bearer token: runner auth is overridden in tests
+        headers=admin_auth_headers,
     )
     assert response.status_code == status.HTTP_201_CREATED, response.text
     activities_api_dbsession.refresh(example_submission)
     assert example_submission.status == "BUILD_ERROR"
-    assert example_submission.ai_hint == "Check for a missing semicolon."
+    assert example_submission.ai_hint is None
 
 
 def test_error_responses_carry_their_own_timestamp():
@@ -228,32 +247,6 @@ def test_the_hint_is_saved_together_with_the_final_status(
         )
     assert response.status_code == status.HTTP_201_CREATED, response.text
     assert status_updates == [("BUILD_ERROR", "Look at the line the compiler points to.")]
-
-
-def test_bundled_patterns_are_used_when_the_database_has_none(
-    activities_api_client: TestClient,
-    activities_api_dbsession,
-    example_unit_test_suite: UnitTestSuite,
-    example_submission,
-    admin_auth_headers: dict[str, str],
-):
-    """The common_mistakes table starts empty outside the dev seed. An empty table used to
-    mean no pattern hints at all, instead of the ones shipped in shared/mistake_patterns.json."""
-    response = activities_api_client.post(
-        f"/api/v3/submissions/{example_submission.id}/execLog",
-        json={
-            "tests_execution_result_status": "ERROR",
-            "tests_execution_stage": "RUN",
-            "tests_execution_exit_message": "Error en Running. Codigo Error 139",
-            "tests_execution_stderr": "Segmentation fault (core dumped)",
-            "tests_execution_stdout": "",
-        },
-        headers=admin_auth_headers,
-    )
-    assert response.status_code == status.HTTP_201_CREATED, response.text
-    activities_api_dbsession.refresh(example_submission)
-    assert example_submission.status == "RUNTIME_ERROR"
-    assert "memoria que no te pertenece" in example_submission.ai_hint
 
 
 def test_a_successful_submission_gets_no_hint(
