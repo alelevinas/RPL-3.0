@@ -11,11 +11,13 @@ The web app is [RPL-3.0-web](https://github.com/reinvent-fiuba/RPL-3.0-web).
 
 ## Set up
 
-You need Python 3.13. The tests need nothing else:
+You need Python 3.13. The tests don't need a database or a queue, only the example settings:
 
 ```bash
 python -m venv venv && source venv/bin/activate
 pip install -r base_requirements.txt -r rpl_activities/extra_requirements.txt -r rpl_users/extra_requirements.txt
+cp rpl_users/.env.example rpl_users/.env
+cp rpl_activities/.env.example rpl_activities/.env
 python -m pytest
 ```
 
@@ -23,12 +25,7 @@ python -m pytest
 
 Both APIs need MySQL 8.4, with a database for each one. The Activities API also needs RabbitMQ 3.13.
 
-1. Copy the example settings and put in your own values:
-
-   ```bash
-   cp rpl_users/.env.example rpl_users/.env
-   cp rpl_activities/.env.example rpl_activities/.env
-   ```
+1. Put your own values in `rpl_users/.env` and `rpl_activities/.env`.
 
 2. Create the tables, in empty databases:
 

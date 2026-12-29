@@ -63,7 +63,8 @@ python -m pytest rpl_users          # 92; can run at the same time as the other
 python -m pytest rpl_activities -k unit_tests
 ```
 
-- Tests use FastAPI's `TestClient` and a fresh in-memory SQLite database each. Nothing else is needed.
+- Tests use FastAPI's `TestClient` and a fresh in-memory SQLite database each. They only need `rpl_users/.env` and
+  `rpl_activities/.env`: copy each `.env.example`.
 - Fixtures are in `conftest.py`. The Activities tests reuse the ones in `rpl_users/tests/conftest.py`, so
   they go through real users and permissions.
 - For a bug, first write a test that fails because of it.
