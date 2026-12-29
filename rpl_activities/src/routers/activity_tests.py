@@ -92,3 +92,13 @@ def update_unit_tests(
     return TestsService(db).update_unit_test_suite_for_activity(
         current_course_user, course_id, activity_id, new_unit_tests_data
     )
+
+
+@router.delete("/courses/{course_id}/activities/{activity_id}/unittests", response_model=ActivityResponseDTO)
+def delete_unit_tests(
+    course_id: int,
+    activity_id: int,
+    db: DBSessionDependency,
+    current_course_user: CurrentCourseUserDependency,
+):
+    return TestsService(db).delete_unit_test_suite_for_activity(current_course_user, course_id, activity_id)

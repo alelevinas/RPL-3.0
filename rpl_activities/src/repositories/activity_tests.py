@@ -147,6 +147,12 @@ class TestsRepository(BaseRepository):
         self.db_session.refresh(unit_test_suite)
         return unit_test_suite
 
+    def delete_unit_test_suite(self, unit_test_suite: UnitTestSuite) -> None:
+        rplfile_id = unit_test_suite.test_rplfile_id
+        self.db_session.delete(unit_test_suite)
+        self.db_session.commit()
+        self.rplfiles_repo.delete_rplfiles([rplfile_id])
+
     # ==============================================================================
 
     def save_tests_execution_log_for_submission(
