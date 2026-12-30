@@ -1,3 +1,4 @@
+import os
 from datetime import datetime, timedelta, timezone
 import logging
 import pytest
@@ -18,18 +19,17 @@ from rpl_users.src.repositories.models.course import Course
 from rpl_users.src.repositories.models.course_user import CourseUser
 from rpl_users.src.repositories.models.role import Role
 
-# DB_URL = "mysql+pymysql://test_user:test_password@testing_db:3306/test_rpl_users"
-DB_URL = "sqlite:///:memory:"
+# SQLite by default. Set RPL_USERS_TEST_DB_URL to run against MySQL, which production uses
+# (e.g. mysql+pymysql://root:pw@127.0.0.1:3306/test_rpl_users); see TESTING.md.
+DB_URL = os.environ.get("RPL_USERS_TEST_DB_URL", "sqlite:///:memory:")
 
 
 @pytest.fixture(name="users_api_dbsession", scope="function")
 def users_api_dbsession_fixture():
-    engine = create_engine(
-        DB_URL,
-        connect_args={"check_same_thread": False},  # Use if sqlite is active
-        echo=False,
-        poolclass=StaticPool,
-    )
+    if DB_URL.startswith("sqlite"):
+        engine = create_engine(DB_URL, connect_args={"check_same_thread": False}, poolclass=StaticPool)
+    else:
+        engine = create_engine(DB_URL)
     Base.metadata.create_all(engine)
     logging.debug("[tests:conftest] DB tables: %s", Base.metadata.tables.keys())
     TestingSessionLocal = sessionmaker(autoflush=False, bind=engine)
