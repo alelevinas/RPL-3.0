@@ -122,5 +122,6 @@ class CoursesRepository(BaseRepository):
                 .where(CourseUser.user_id == user_id)
             )
             .scalars()
+            .unique()  # The user may have more than one row in the same course
             .all()
         )
