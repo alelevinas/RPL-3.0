@@ -40,7 +40,8 @@ class RPLFilesRepository(BaseRepository):
 
     def get_ids_visible_to_student(self, file_ids: List[int], course_id: int, user_id: int) -> set[int]:
         """Which of these files a student of the course may read: an active activity's starting files, their
-        own submissions and, once they marked their own definitive solution, everyone else's."""
+        own submissions and, once they marked their own definitive solution, everyone else's while the
+        activity is active."""
         starting = sa.select(Activity.starting_rplfile_id).where(
             Activity.course_id == course_id, Activity.active == True, Activity.starting_rplfile_id.in_(file_ids)
         )
@@ -56,6 +57,7 @@ class RPLFilesRepository(BaseRepository):
                 sa.or_(
                     ActivitySubmission.user_id == user_id,
                     sa.and_(
+                        Activity.active == True,
                         ActivitySubmission.is_final_solution == True,
                         ActivitySubmission.activity_id.in_(activities_with_own_final),
                     ),
@@ -69,15 +71,13 @@ class RPLFilesRepository(BaseRepository):
     def create_rplfile(self, file_name: str, file_type: str, data: bytes) -> RPLFile:
         rplfile = RPLFile(file_name=file_name, file_type=file_type, data=data)
         self.db_session.add(rplfile)
-        self.db_session.commit()
-        self.db_session.refresh(rplfile)
+        self.db_session.flush()  # Saved together with what uses it: if that is refused, no file is left behind
         return rplfile
 
     def clone_rplfile(self, rplfile: RPLFile) -> RPLFile:
         new_rplfile = RPLFile(file_name=rplfile.file_name, file_type=rplfile.file_type, data=rplfile.data)
         self.db_session.add(new_rplfile)
-        self.db_session.commit()
-        self.db_session.refresh(new_rplfile)
+        self.db_session.flush()
         return new_rplfile
 
     def update_rplfile(self, rplfile_id: int, file_name: str, file_type: str, data: bytes) -> RPLFile:

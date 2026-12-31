@@ -156,6 +156,23 @@ def test_a_student_reads_others_definitive_solutions_only_after_marking_their_ow
     assert listed["own_submission_rplfile_ids"] == [example_basic_rplfiles[0].id]
 
 
+def test_a_hidden_activity_leaves_a_student_only_their_own_files(
+    activities_api_client: TestClient,
+    activities_api_dbsession: Session,
+    example_activity: Activity,
+    example_basic_rplfiles: list[RPLFile],
+    regular_auth_headers,
+):
+    own, others = example_basic_rplfiles[0], example_basic_rplfiles[1]
+    add_submission(activities_api_dbsession, example_activity, own, REGULAR, is_final=True)
+    add_submission(activities_api_dbsession, example_activity, others, SOMEONE_ELSE, is_final=True)
+    example_activity.active = False
+    activities_api_dbsession.commit()
+
+    assert get_file_as_student(activities_api_client, 1, own, regular_auth_headers) == 200
+    assert get_file_as_student(activities_api_client, 1, others, regular_auth_headers) == 404
+
+
 def test_files_of_another_course_are_not_found_for_students_or_teachers(
     activities_api_client: TestClient,
     activities_api_dbsession: Session,

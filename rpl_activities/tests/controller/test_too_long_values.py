@@ -5,11 +5,13 @@ import random
 
 import pymysql
 import pytest
+import sqlalchemy as sa
 from fastapi import status
 from fastapi.testclient import TestClient
 from sqlalchemy.exc import DataError
 
 from rpl_activities.src.repositories.categories import CategoriesRepository
+from rpl_activities.src.repositories.models.rpl_file import RPLFile
 from shared.db_errors import too_long_message
 
 TOO_LARGE = "El contenido es demasiado grande: el máximo es 64 KB (los archivos, ya comprimidos)."
@@ -122,3 +124,22 @@ def test_a_refused_edit_saves_nothing(
     activities_api_dbsession.refresh(example_activity)
     activities_api_dbsession.refresh(rplfile)
     assert (example_activity.name, example_activity.description, rplfile.data) == before
+
+
+def test_a_refused_new_activity_leaves_no_file(
+    on_mysql, activities_api_client: TestClient, activities_api_dbsession, admin_auth_headers, example_category
+):
+    count = sa.select(sa.func.count()).select_from(RPLFile)
+    before = activities_api_dbsession.execute(count).scalar()
+
+    response = activities_api_client.post(
+        f"/api/v3/courses/{example_category.course_id}/activities",
+        headers=admin_auth_headers,
+        data={"category_id": example_category.id, "name": "n", "description": "x" * 70_000, "language": "c",
+              "points": 1, "active": True},
+        files=[("starting_files", ("main.c", b"int main() {}"))],
+    )
+
+    assert response.status_code == status.HTTP_413_REQUEST_ENTITY_TOO_LARGE
+    activities_api_dbsession.rollback()
+    assert activities_api_dbsession.execute(count).scalar() == before
