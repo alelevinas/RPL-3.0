@@ -58,7 +58,7 @@ starts everything in Docker; rebuild the image after each change, because it doe
 
 ```bash
 pip install -r base_requirements.txt -r rpl_activities/extra_requirements.txt -r rpl_users/extra_requirements.txt
-python -m pytest rpl_activities     # 128 tests in December 2026
+python -m pytest rpl_activities     # 136 tests in December 2026
 python -m pytest rpl_users          # 104; can run at the same time as the other
 python -m pytest rpl_activities -k unit_tests
 ```
@@ -87,6 +87,9 @@ python -m pytest rpl_activities -k unit_tests
 
 - Many responses subtract 3 hours from the stored UTC time, to give Argentina time. Follow what the
   neighbouring fields do.
+- A submission's status changes from several places at once (two workers, the sweep, the API). Read it with
+  `lock_by_id()` before changing it, and save a result in a single commit.
+- RabbitMQ's disk holds only `mnesia`. With the whole `/var/lib/rabbitmq` it doesn't start a second time.
 - Inactive activities don't exist for students: use `verify_and_get_activity_visible_to`, not
   `verify_and_get_activity`, in anything a student can call.
 - Creating an activity whose name already exists in that category answers 409, which also protects from
