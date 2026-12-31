@@ -189,6 +189,10 @@ class ActivitiesService:
 
     # ====================== PRIVATE - MANAGING ====================== #
 
+    def __verify_category_in_course(self, category_id: int, course_id: int) -> None:
+        if not self.categories_repo.get_category_by_id_and_course_id(category_id, course_id):
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Category not found")
+
     def __hard_delete_submissions_for_activities(
         self, activities_ids: list[int], submissions: list[ActivitySubmission]
     ):
@@ -238,11 +242,7 @@ class ActivitiesService:
         new_activity_data: ActivityCreationRequestDTO,
     ) -> ActivityResponseDTO:
         self.verify_permission_to_manage(current_course_user)
-        category = self.categories_repo.get_category_by_id_and_course_id(
-            new_activity_data.category_id, course_id
-        )
-        if not category:
-            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Category not found")
+        self.__verify_category_in_course(new_activity_data.category_id, course_id)
         activity = self.activities_repo.create_activity(course_id, new_activity_data)
         return self.build_activity_response_dto(activity)
 
@@ -255,6 +255,8 @@ class ActivitiesService:
     ) -> ActivityResponseDTO:
         self.verify_permission_to_manage(current_course_user)
         activity = self.verify_and_get_activity(course_id, activity_id)
+        if new_activity_data.category_id not in (None, activity.category_id):
+            self.__verify_category_in_course(new_activity_data.category_id, course_id)
         updated_activity = self.activities_repo.update_activity(course_id, activity, new_activity_data)
         return self.build_activity_response_dto(updated_activity)
 

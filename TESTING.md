@@ -24,3 +24,4 @@ docker stop rpl-test-mysql
 
 `test_stream_sees_status_committed_by_another_connection` only exercises its bug on MySQL.
 `test_simultaneous_enrolments_save_only_one` needs real row locks, so it is skipped on SQLite.
+Most of `test_too_long_values.py` is skipped on SQLite too: it doesn't enforce the length of a column.

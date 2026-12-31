@@ -38,6 +38,38 @@ def test_create_user_success(users_api_client: TestClient):
 
 
 @pytest.mark.parametrize(
+    "field,value,message",
+    [
+        ("username", "juan pérez", "El usuario solo puede tener letras sin acentos"),
+        ("username", "juan perez", "El usuario solo puede tener letras sin acentos"),
+        ("username", "ñandu", "El usuario solo puede tener letras sin acentos"),
+        ("email", "josé@example.com", "El email no puede tener acentos"),
+    ],
+)
+def test_sign_up_says_what_is_wrong_with_the_username_or_email(
+    users_api_client: TestClient, users_api_dbsession: Session, email_handler, field, value, message
+):
+    new_user_data = {
+        "username": "juan_perez-1",
+        "email": "juan@example.com",
+        "password": "12345",
+        "name": "José Ñandú",
+        "surname": "Pérez",
+        "student_id": "107378",
+        "degree": "Ing. Informática",
+        "university": "FIUBA",
+        field: value,
+    }
+
+    response = users_api_client.post("/api/v3/auth/signup", json=new_user_data)
+
+    assert response.status_code == status.HTTP_400_BAD_REQUEST
+    assert message in response.json()["detail"]
+    assert users_api_dbsession.execute(sa.select(User)).all() == []
+    assert email_handler.emails_sent() == []
+
+
+@pytest.mark.parametrize(
     "test_name,missing_field",
     [("missing_username", "username"), ("missing_email", "email"), ("missing_password", "password")],
 )

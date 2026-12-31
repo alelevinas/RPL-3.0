@@ -1,12 +1,13 @@
 from datetime import datetime, timezone
 import logging
+import re
 from typing import List
 from sqlalchemy.orm import Session
 from fastapi import HTTPException, status
 from rpl_users.src.deps.email import EmailHandler
 from rpl_users.src.dtos.role_dtos import RoleResponseDTO
 from rpl_users.src.dtos.university_dtos import UniversityResponseDTO
-from rpl_users.src.repositories.models.user import User
+from rpl_users.src.repositories.models.user import EMAIL_PATTERN, USERNAME_PATTERN, User
 from rpl_users.src.dtos.user_dtos import (
     CurrentMainUserResponseDTO,
     FindUsersResponseDTO,
@@ -32,6 +33,19 @@ class UsersService:
     def __init__(self, db_session: Session):
         self.users_repo = UsersRepository(db_session)
         self.validation_tokens_repo = ValidationTokensRepository(db_session)
+
+    def __verify_username_and_email_format(self, username: str, email: str):
+        # In Spanish because the sign-up form shows them as they are.
+        if not re.match(USERNAME_PATTERN, username):
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="El usuario solo puede tener letras sin acentos, números, guiones y guiones bajos.",
+            )
+        if not re.match(EMAIL_PATTERN, email):
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="El email no puede tener acentos ni otros caracteres especiales.",
+            )
 
     def __verify_username_and_email_availability(self, username: str, email: str):
         existing_user = self.users_repo.get_user_with_username(username)
@@ -83,6 +97,7 @@ class UsersService:
     # =============================================================================
 
     def create_user(self, user_data: UserCreationDTO, email_handler: EmailHandler) -> UserCreationResponseDTO:
+        self.__verify_username_and_email_format(user_data.username, user_data.email)
         self.__verify_username_and_email_availability(user_data.username, user_data.email)
         hashed_password = security.hash_password(user_data.password)
         new_user = self.users_repo.save_new_user(user_data, hashed_password)

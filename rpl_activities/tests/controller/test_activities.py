@@ -1,5 +1,6 @@
 from datetime import timedelta
 from fastapi.testclient import TestClient
+import pytest
 from fastapi import status
 from sqlalchemy.orm import Session
 import logging
@@ -817,3 +818,44 @@ def test_delete_unit_tests(
     again = activities_api_client.post(url, json={"unit_tests_code": "// new"}, headers=admin_auth_headers)
     assert again.status_code == 201
     assert again.json()["activity_unit_tests_content"] == "// new"
+
+
+@pytest.mark.parametrize("category", ["from another course", "missing"])
+def test_cannot_move_an_activity_to_a_category_outside_the_course(
+    activities_api_client: TestClient,
+    activities_api_dbsession,
+    example_activity: Activity,
+    example_category_from_another_course: ActivityCategory,
+    admin_auth_headers,
+    category,
+):
+    old_category_id = example_activity.category_id
+    category_id = example_category_from_another_course.id if category == "from another course" else 99999
+    assert example_category_from_another_course.course_id != example_activity.course_id
+
+    response = activities_api_client.patch(
+        f"/api/v3/courses/{example_activity.course_id}/activities/{example_activity.id}",
+        headers=admin_auth_headers,
+        data={"category_id": category_id},
+    )
+
+    assert response.status_code == status.HTTP_404_NOT_FOUND
+    assert response.json()["detail"] == "Category not found"
+    activities_api_dbsession.refresh(example_activity)
+    assert example_activity.category_id == old_category_id
+
+
+def test_can_move_an_activity_to_another_category_of_the_course(
+    activities_api_client: TestClient,
+    example_activity: Activity,
+    example_inactive_category: ActivityCategory,
+    admin_auth_headers,
+):
+    response = activities_api_client.patch(
+        f"/api/v3/courses/{example_activity.course_id}/activities/{example_activity.id}",
+        headers=admin_auth_headers,
+        data={"category_id": example_inactive_category.id},
+    )
+
+    assert response.status_code == status.HTTP_200_OK
+    assert response.json()["category_id"] == example_inactive_category.id
