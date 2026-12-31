@@ -1,6 +1,6 @@
 from collections import defaultdict
 from typing import Optional
-from datetime import date
+from datetime import date, timedelta
 from rpl_activities.src.deps.auth import CurrentCourseUser, StudentCourseUser
 from rpl_activities.src.repositories.activities import ActivitiesRepository
 from rpl_activities.src.repositories.models import aux_models
@@ -17,6 +17,11 @@ from rpl_activities.src.dtos.stats_dtos import (
     ActivitiesStatsOfStudentDTO,
     SubmissionsStatsDTO,
 )
+
+
+def argentina_day(submission: ActivitySubmission) -> date:
+    """The day it was sent in Argentina. In UTC, what is sent after 21:00 belongs to the next day."""
+    return (submission.date_created - timedelta(hours=3)).date()
 
 
 class StatsService:
@@ -356,7 +361,7 @@ class StatsService:
         submissions_by_date = defaultdict(list[ActivitySubmission])
         submissions = self.__get_all_submissions_by_students_at_activities(students, activities, date_filter)
         for submission in submissions:
-            submission_date = submission.date_created.date()
+            submission_date = argentina_day(submission)
             submissions_by_date[submission_date].append(submission)
         return submissions_by_date
 
@@ -378,6 +383,6 @@ class StatsService:
         submissions = self.submissions_repo.get_all_submissions_by_users_at_activities(user_ids, activities)
         if date_filter:
             submissions = [
-                submission for submission in submissions if submission.date_created.date() == date_filter
+                submission for submission in submissions if argentina_day(submission) == date_filter
             ]
         return submissions

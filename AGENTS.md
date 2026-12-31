@@ -89,8 +89,8 @@ python -m pytest rpl_activities -k unit_tests
   neighbouring fields do.
 - Inactive activities don't exist for students: use `verify_and_get_activity_visible_to`, not
   `verify_and_get_activity`, in anything a student can call.
-- Creating an activity whose name already exists in that category returns the existing one, unchanged, to
-  protect from double clicks. Tests and scripts that create activities need unique names.
+- Creating an activity whose name already exists in that category answers 409, which also protects from
+  double clicks. Tests and scripts that create activities need unique names.
 - A user can have more than one `course_users` row in a course, in databases without the `uq_course_user`
   constraint. Go through `CourseUsersRepository`, which treats them as one enrolment.
 - The result stream (`GET .../submissions/{id}/stream`) stays open while a submission runs. It must not
