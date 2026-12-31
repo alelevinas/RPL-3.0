@@ -128,7 +128,7 @@ class SubmissionsService:
             activity_io_tests_input=io_tests_input_data,
             submission_status=submission.status,
             is_final_solution=submission.is_final_solution,
-            submission_date=submission.date_created,
+            submission_date=(submission.date_created - timedelta(hours=3)),
             ai_hint=submission.ai_hint,
             exit_message=submission_tests_exit_msg,
             stderr=tests_log_stderr,

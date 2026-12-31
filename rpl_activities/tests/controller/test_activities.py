@@ -859,3 +859,58 @@ def test_can_move_an_activity_to_another_category_of_the_course(
 
     assert response.status_code == status.HTTP_200_OK
     assert response.json()["category_id"] == example_inactive_category.id
+
+
+# ==============================================================================
+
+
+def test_an_edit_can_empty_the_statement_and_the_flags(
+    activities_api_client: TestClient, example_activity: Activity, admin_auth_headers
+):
+    url = f"/api/v3/courses/{example_activity.course_id}/activities/{example_activity.id}"
+    activities_api_client.patch(url, headers=admin_auth_headers, data={"compilation_flags": "-Wall"})
+    response = activities_api_client.patch(
+        url, headers=admin_auth_headers, data={"description": "", "compilation_flags": ""}
+    )
+    assert response.status_code == status.HTTP_200_OK
+    assert response.json()["description"] == ""
+    assert response.json()["compilation_flags"] == ""
+
+
+def test_creating_an_activity_with_a_taken_name_is_refused(
+    activities_api_client: TestClient,
+    example_activity: Activity,
+    examples_of_starting_files_raw_data: ExamplesOfStartingFilesRawData,
+    admin_auth_headers,
+):
+    response = activities_api_client.post(
+        f"/api/v3/courses/{example_activity.course_id}/activities",
+        headers=admin_auth_headers,
+        data={
+            "category_id": example_activity.category_id,
+            "name": example_activity.name,
+            "language": "c",
+            "points": 5,
+        },
+        files=examples_of_starting_files_raw_data["c"],
+    )
+    assert response.status_code == status.HTTP_409_CONFLICT
+    assert response.json()["detail"] == "Activity already exists with this name in this category"
+
+
+def test_unit_tests_left_empty_can_be_written_again(
+    activities_api_client: TestClient, example_activity: Activity, admin_auth_headers
+):
+    url = f"/api/v3/courses/{example_activity.course_id}/activities/{example_activity.id}/unittests"
+    for method, code, expected in (
+        ("POST", "first", status.HTTP_201_CREATED),
+        ("PUT", "", status.HTTP_200_OK),
+        ("POST", "again", status.HTTP_201_CREATED),
+        ("POST", "replaced", status.HTTP_409_CONFLICT),
+    ):
+        response = activities_api_client.request(
+            method, url, headers=admin_auth_headers, json={"unit_tests_code": code}
+        )
+        assert response.status_code == expected, (method, code)
+        if expected != status.HTTP_409_CONFLICT:
+            assert response.json()["activity_unit_tests_content"] == code

@@ -1,5 +1,7 @@
 from datetime import datetime, timezone
 
+from fastapi import HTTPException, status
+
 from rpl_activities.src.deps import tar_utils
 from rpl_activities.src.dtos.activity_dtos import (
     ActivityCreationRequestDTO,
@@ -89,7 +91,7 @@ class ActivitiesRepository(BaseRepository):
                 )
             )
             .scalars()
-            .one_or_none()
+            .first()
         )
 
     # ====================== MANAGING ====================== #
@@ -100,11 +102,14 @@ class ActivitiesRepository(BaseRepository):
         self.db_session.commit()
 
     def create_activity(self, course_id: int, new_activity_data: ActivityCreationRequestDTO) -> Activity:
-        existing_activity = self.get_activity_by_course_id_category_id_and_name(
+        # Also protects from double clicks.
+        if self.get_activity_by_course_id_category_id_and_name(
             course_id, new_activity_data.category_id, new_activity_data.name
-        )
-        if existing_activity:
-            return existing_activity
+        ):
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="Activity already exists with this name in this category",
+            )
 
         compressed_rplfile_bytes = tar_utils.compress_uploadfiles_to_tar_gz(new_activity_data.starting_files)
         truncated_act_name = new_activity_data.name.strip()[:MAX_ACTIVITY_NAME_LEN_FOR_TAR]

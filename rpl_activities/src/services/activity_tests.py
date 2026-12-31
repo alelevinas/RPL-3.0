@@ -121,11 +121,17 @@ class TestsService:
         self._verify_permission_to_manage(current_course_user)
         activity = self._verify_and_get_activity(course_id, activity_id)
         unit_test_suite = self.tests_repo.get_unit_test_suite_by_activity_id(activity.id)
-        if unit_test_suite:
+        if unit_test_suite and unit_test_suite.test_rplfile.data.strip():
             raise HTTPException(
                 status_code=status.HTTP_409_CONFLICT, detail="Unit tests already exists for this activity"
             )
-        self.tests_repo.create_unit_test_suite_for_activity(new_unit_test_data, activity, course_id)
+        if unit_test_suite:
+            # An empty one looks like none in the responses, so clients try to create it again.
+            self.tests_repo.update_unit_test_suite_for_activity(
+                new_unit_test_data, activity, course_id, unit_test_suite
+            )
+        else:
+            self.tests_repo.create_unit_test_suite_for_activity(new_unit_test_data, activity, course_id)
         activity = self.activities_repo.disable_iotest_mode_for_activity(activity)
         return self._build_activity_response_dto(activity)
 
