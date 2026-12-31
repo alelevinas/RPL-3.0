@@ -408,3 +408,35 @@ def test_texts_that_fit_are_not_changed(length):
 
     assert shorten("a" * length) == "a" * length
     assert shorten(None) is None
+
+
+def test_a_correct_output_longer_than_the_limit_passes(
+    activities_api_client: TestClient,
+    activities_api_dbsession,
+    example_activity_with_io_tests: Activity,
+    example_io_tests: list[IOTest],
+    example_submission,
+    admin_auth_headers: dict[str, str],
+):
+    for io_test in example_io_tests:
+        io_test.test_out = "x" * 20_000
+    example_submission.activity_id = example_activity_with_io_tests.id
+    activities_api_dbsession.commit()
+    response = activities_api_client.post(
+        f"/api/v3/submissions/{example_submission.id}/execLog",
+        json={
+            "tests_execution_result_status": "OK",
+            "tests_execution_stage": "COMPLETE",
+            "tests_execution_exit_message": "Completed all stages",
+            "tests_execution_stderr": "",
+            "tests_execution_stdout": "",
+            "all_student_only_outputs_from_iotests_runs": ["x" * 20_000 for _ in example_io_tests],
+        },
+        headers=admin_auth_headers,
+    )
+    assert response.status_code == status.HTTP_201_CREATED, response.text
+    activities_api_dbsession.refresh(example_submission)
+    assert example_submission.status == "SUCCESS"
+    # The web app compares them again to show each test.
+    for run in example_submission.tests_execution_log.io_test_runs:
+        assert run.run_output == run.expected_output

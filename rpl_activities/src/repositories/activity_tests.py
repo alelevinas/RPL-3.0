@@ -212,7 +212,9 @@ class TestsRepository(BaseRepository):
                 test_name=io_test.name,
                 test_in=io_test.test_in,
                 expected_output=io_test.test_out,
-                run_output=shorten(student_output),
+                # A correct output fits, because the expected one is in a column of the same size. Shortened,
+                # it would no longer be equal and a correct solution would fail.
+                run_output=student_output if student_output == io_test.test_out else shorten(student_output),
                 date_created=datetime.now(timezone.utc),
             )
             io_test_runs.append(io_test_run)
