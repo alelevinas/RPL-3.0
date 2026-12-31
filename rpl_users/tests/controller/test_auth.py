@@ -245,3 +245,14 @@ def test_course_universities_getter(users_api_client: TestClient):
     expected_universities_names = ["FIUBA"]
     for university in result:
         assert university["name"] in expected_universities_names
+
+
+def test_forgotten_password_answers_the_same_for_an_unknown_email(
+    users_api_client: TestClient, example_users, email_handler
+):
+    known = example_users["regular"].email
+    for email in (known, "nobody@example.com"):
+        response = users_api_client.post("/api/v3/auth/forgotPassword", json={"email": email})
+        assert response.status_code == status.HTTP_200_OK
+        assert response.json() == {"email": email}
+    assert email_handler.emails_sent() == [{"type": "password_reset", "to_address": known}]

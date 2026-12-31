@@ -139,7 +139,9 @@ class UsersService:
     def forgot_password(
         self, user_data: UserForgotPasswordDTO, email_handler: EmailHandler
     ) -> UserForgotPasswordDTO:
-        user = self.__get_user_by_username_or_email(user_data.email)
+        user = self.users_repo.get_user_with_email(user_data.email)
+        if not user:
+            return user_data  # The same answer for everyone
         token = email_handler.send_password_reset_email(user.email)
         self.validation_tokens_repo.save_new_validation_token(user.id, token)
         logging.getLogger("uvicorn.error").info(
