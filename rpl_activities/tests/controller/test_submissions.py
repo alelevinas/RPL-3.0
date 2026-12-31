@@ -150,6 +150,56 @@ def test_create_submission_when_starting_files_have_no_metadata(
     assert "return 1;" in stored.text
 
 
+def test_what_a_student_sends_for_each_kind_of_starting_file(
+    activities_api_client: TestClient,
+    activities_api_dbsession,
+    example_unit_test_suite: UnitTestSuite,
+    example_activity: Activity,
+    admin_auth_headers: dict[str, str],
+):
+    """The student's version counts in the files they can edit, even if they can't delete them. A
+    file that the teacher deleted, but is still in the metadata, is an ordinary one."""
+    import json
+    from rpl_activities.src.deps import tar_utils
+    from rpl_activities.src.repositories.models.rpl_file import RPLFile
+
+    modes = ["read_write", "write_cant_delete", "read", "hidden"]
+    metadata = json.dumps({f"{mode}.c": {"display": mode} for mode in modes} | {"deleted.c": {"display": "read"}})
+    starting = {f"{mode}.c": b"teacher" for mode in modes} | {"files_metadata": metadata.encode()}
+    activities_api_dbsession.add(
+        RPLFile(
+            id=41,
+            file_name="modes.tar.gz",
+            file_type=aux_models.RPLFileType.GZIP,
+            data=tar_utils.compress_files_dict_to_tar_gz(starting),
+        )
+    )
+    example_activity.starting_rplfile_id = 41
+    activities_api_dbsession.commit()
+
+    names = [*(f"{mode}.c" for mode in modes), "deleted.c", "new.c", "files_metadata"]
+    response = activities_api_client.post(
+        f"/api/v3/courses/{example_activity.course_id}/activities/{example_activity.id}/submissions",
+        files=[("submission_files", (name, b"student", "text/plain")) for name in names],
+        headers=admin_auth_headers,
+    )
+    assert response.status_code == status.HTTP_201_CREATED, response.text
+
+    stored = activities_api_client.get(
+        f"/api/v3/courses/{example_activity.course_id}/extractedRPLFile/{response.json()['submission_rplfile_id']}",
+        headers=admin_auth_headers,
+    ).json()
+    assert stored == {
+        "read_write.c": "student",
+        "write_cant_delete.c": "student",
+        "read.c": "teacher",
+        "hidden.c": "teacher",
+        "deleted.c": "student",
+        "new.c": "student",
+        "files_metadata": metadata,
+    }
+
+
 def test_saving_a_failed_result_succeeds_and_stores_a_hint(
     activities_api_client: TestClient,
     activities_api_dbsession,
