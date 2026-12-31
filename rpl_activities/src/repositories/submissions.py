@@ -19,6 +19,10 @@ from rpl_activities.src.repositories.rpl_files import RPLFilesRepository
 from rpl_activities.src.deps import tar_utils
 from .models.activity_submission import ActivitySubmission
 
+# How the web app shows each starting file. In the other modes, "read_write" and "write_cant_delete"
+# (which can't be deleted), the student's version counts.
+FILES_STUDENTS_CANT_EDIT = ("read", "hidden")
+
 
 class SubmissionsRepository(BaseRepository):
     def __init__(self, db):
@@ -164,18 +168,18 @@ class SubmissionsRepository(BaseRepository):
             # No per-file permissions to apply: keep the student's files as they are. (This used to
             # return them already compressed, which the caller then failed to compress again.)
             return tar_utils.get_raw_files_from_uploadfiles(submission_uploadfiles)
-        starting_files_metadata: dict[str, str] = json.loads(starting_files_metadata)
+        starting_files_metadata: dict[str, dict[str, str]] = json.loads(starting_files_metadata)
         files_to_compress = {}
         for uploadfile in submission_uploadfiles:
-            if uploadfile.filename in starting_files_metadata.keys():
-                if starting_files_metadata[uploadfile.filename]["display"] == "read_write":
-                    files_to_compress[uploadfile.filename] = uploadfile.file.read()
-                else:
-                    files_to_compress[uploadfile.filename] = extracted_starting_files[
-                        uploadfile.filename
-                    ].encode()
-            else:
-                files_to_compress[uploadfile.filename] = uploadfile.file.read()
+            name = uploadfile.filename
+            # The metadata can still name a file that the teacher deleted.
+            is_the_teachers = name in extracted_starting_files and (
+                name == tar_utils.METADATA_FILENAME
+                or starting_files_metadata.get(name, {}).get("display") in FILES_STUDENTS_CANT_EDIT
+            )
+            files_to_compress[name] = (
+                extracted_starting_files[name].encode() if is_the_teachers else uploadfile.file.read()
+            )
 
         for starting_file_name, starting_file_content in extracted_starting_files.items():
             if starting_file_name not in files_to_compress.keys():
