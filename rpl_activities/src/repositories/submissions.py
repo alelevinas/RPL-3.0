@@ -160,6 +160,20 @@ class SubmissionsRepository(BaseRepository):
             .one_or_none()
         )
 
+    def lock_by_id(self, submission_id: int, skip_locked: bool = False) -> ActivitySubmission | None:
+        """The submission as it is now, and nobody else can lock or change it until the next commit or
+        rollback. With `skip_locked`, None if someone else has it. (SQLite ignores the lock.)"""
+        return (
+            self.db_session.execute(
+                sa.select(ActivitySubmission)
+                .where(ActivitySubmission.id == submission_id)
+                .with_for_update(skip_locked=skip_locked, of=ActivitySubmission)
+                .execution_options(populate_existing=True)
+            )
+            .scalars()
+            .one_or_none()
+        )
+
     def __get_verified_submission_files_to_compress(
         self, extracted_starting_files: tar_utils.ExtractedFilesDict, submission_uploadfiles: list[UploadFile]
     ) -> dict[str, bytes]:
@@ -281,12 +295,12 @@ class SubmissionsRepository(BaseRepository):
             .all()
         )
 
-    def get_stuck_submissions(self, untouched_since: datetime, created_since: datetime) -> list[ActivitySubmission]:
+    def get_stuck_submission_ids(self, untouched_since: datetime, created_since: datetime) -> list[int]:
         """Unfinished submissions whose status hasn't changed since `untouched_since`, created after
         `created_since`. The lower bound keeps out the thousands of rows stuck since 2020."""
-        return (
+        return list(
             self.db_session.execute(
-                sa.select(ActivitySubmission)
+                sa.select(ActivitySubmission.id)
                 .where(
                     ActivitySubmission.status.in_(
                         [

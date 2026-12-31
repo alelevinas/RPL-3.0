@@ -140,7 +140,7 @@ def get_all_submissions_results_from_activity_for_student(
     db: DBSessionDependency,
 ):
     return SubmissionsService(db).get_all_submissions_results_from_activity_for_student(
-        activity_id, student_user_id, current_course_user
+        course_id, activity_id, student_user_id, current_course_user
     )
 
 

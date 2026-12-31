@@ -490,3 +490,15 @@ def test_a_correct_output_longer_than_the_limit_passes(
     # The web app compares them again to show each test.
     for run in example_submission.tests_execution_log.io_test_runs:
         assert run.run_output == run.expected_output
+
+
+def test_a_students_submissions_are_asked_for_in_the_activitys_course(
+    activities_api_client: TestClient, activities_api_dbsession, example_submission, admin_auth_headers
+):
+    activity = example_submission.activity
+    url = f"/api/v3/courses/{activity.course_id}/activities/{activity.id}/students/{example_submission.user_id}/submissions"
+    assert activities_api_client.get(url, headers=admin_auth_headers).status_code == status.HTTP_200_OK
+    activity.course_id += 1
+    activities_api_dbsession.commit()
+    response = activities_api_client.get(url, headers=admin_auth_headers)
+    assert response.status_code == status.HTTP_403_FORBIDDEN, response.text

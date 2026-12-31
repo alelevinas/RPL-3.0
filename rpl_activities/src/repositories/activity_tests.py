@@ -173,6 +173,7 @@ class TestsRepository(BaseRepository):
     def save_tests_execution_log_for_submission(
         self, new_execution_log_data: TestsExecutionLogDTO, submission: ActivitySubmission
     ) -> tuple[TestsExecutionLog, ActivitySubmission]:
+        """Doesn't commit, like the two below: a result is saved whole, together with the final status."""
         test_execution_log = TestsExecutionLog(
             activity_submission_id=submission.id,
             success=(
@@ -186,9 +187,7 @@ class TestsRepository(BaseRepository):
             last_updated=datetime.now(timezone.utc),
         )
         self.db_session.add(test_execution_log)
-        self.db_session.commit()
-        self.db_session.refresh(test_execution_log)
-        self.db_session.refresh(submission)
+        self.db_session.flush()
         return test_execution_log, submission
 
     def __check_if_all_io_tests_passed(self, io_tests: list[IOTest], io_test_runs: list[IOTestRun]) -> bool:
@@ -220,7 +219,7 @@ class TestsRepository(BaseRepository):
             io_test_runs.append(io_test_run)
 
         self.db_session.add_all(io_test_runs)
-        self.db_session.commit()
+        self.db_session.flush()
         return self.__check_if_all_io_tests_passed(io_tests, io_test_runs)
 
     def save_unit_test_runs_from_exec_log_and_check_if_all_passed(
@@ -241,7 +240,7 @@ class TestsRepository(BaseRepository):
             )
             unit_test_runs.append(unit_test_run)
         self.db_session.add_all(unit_test_runs)
-        self.db_session.commit()
+        self.db_session.flush()
 
         passed_all_tests = suite_summary.amount_failed == 0 and suite_summary.amount_errored == 0
         return passed_all_tests

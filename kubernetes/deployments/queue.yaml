@@ -41,7 +41,9 @@ spec:
         # submissions waiting in the queue survive the pod being moved off a preempted node.
         volumeMounts:
         - name: data
-          mountPath: /var/lib/rabbitmq
+          # Only the data. The parent also holds .erlang.cookie, which RabbitMQ refuses to start with
+          # when its group can read it, and fsGroup makes it so from the second start on.
+          mountPath: /var/lib/rabbitmq/mnesia
         resources:
           requests:
             cpu: 50m

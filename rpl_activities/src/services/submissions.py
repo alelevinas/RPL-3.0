@@ -163,6 +163,20 @@ class SubmissionsService:
             )
         return submission
 
+    def __verify_and_lock_ungraded_submission(self, submission_id: int) -> ActivitySubmission:
+        """Locked, so that of two results that arrive together only the first one counts."""
+        submission = self.submissions_repo.lock_by_id(submission_id)
+        if not submission:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND, detail=f"Submission with id {submission_id} not found."
+            )
+        if submission.status in TERMINAL_SUBMISSION_STATUSES:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail=f"Submission {submission_id} was already graded: {submission.status}",
+            )
+        return submission
+
     @staticmethod
     def __final_status_from_tests_exec_log(
         new_execution_log_data: TestsExecutionLogDTO, passed_all_tests: bool
@@ -180,12 +194,19 @@ class SubmissionsService:
         if not self.mq_sender:
             logging.warning("MQSender is not configured, skipping submission queue posting.")
             return False
+        submission_id, language = submission.id, submission.activity.language
         try:
-            self.mq_sender.send_submission(submission.id, submission.activity.language)
-            self.submissions_repo.update_submission_status(submission, aux_models.SubmissionStatus.ENQUEUED)
+            # The status first, saved only if it's sent. The other way round, a worker that was quick
+            # to take the job had its PROCESSING, or even its result, replaced with ENQUEUED.
+            submission.status = aux_models.SubmissionStatus.ENQUEUED
+            submission.last_updated = datetime.now(timezone.utc)
+            self.submissions_repo.db_session.flush()
+            self.mq_sender.send_submission(submission_id, language)
+            self.submissions_repo.db_session.commit()
             return True
         except Exception as e:
-            logging.error(f"Failed to send submission {submission.id} to MQ: {e}")
+            self.submissions_repo.db_session.rollback()
+            logging.error(f"Failed to send submission {submission_id} to MQ: {e}")
             return False
 
     # ==============================================================================
@@ -300,9 +321,10 @@ class SubmissionsService:
         return [self.__build_submission_result_response(submission) for submission in submissions]
 
     def get_all_submissions_results_from_activity_for_student(
-        self, activity_id: int, student_user_id: int, current_course_user: CurrentCourseUser
+        self, course_id: int, activity_id: int, student_user_id: int, current_course_user: CurrentCourseUser
     ) -> list[SubmissionResultResponseDTO]:
         self.activities_service.verify_permission_to_manage(current_course_user)
+        self.activities_service.verify_and_get_activity(course_id, activity_id)
         submissions = self.submissions_repo.get_all_submissions_from_activity_id_and_user_id(
             activity_id, student_user_id
         )
@@ -317,16 +339,11 @@ class SubmissionsService:
     def update_submission_status(
         self, submission_id: int, new_status_data: UpdateSubmissionStatusRequestDTO
     ) -> SubmissionWithMetadataOnlyResponseDTO:
-        submission = self.__verify_and_get_submission(submission_id)
-        if (
-            submission.status in TERMINAL_SUBMISSION_STATUSES
-            and new_status_data.status not in TERMINAL_SUBMISSION_STATUSES
-        ):
+        if new_status_data.status in TERMINAL_SUBMISSION_STATUSES:
+            submission = self.__verify_and_get_submission(submission_id)
+        else:
             # A re-delivered or re-sent job must not take a graded submission back to PROCESSING.
-            raise HTTPException(
-                status_code=status.HTTP_409_CONFLICT,
-                detail=f"Submission {submission_id} was already graded: {submission.status}",
-            )
+            submission = self.__verify_and_lock_ungraded_submission(submission_id)
         updated_submission = self.submissions_repo.update_submission_status(
             submission, new_status_data.status
         )
@@ -335,14 +352,10 @@ class SubmissionsService:
     def save_tests_execution_log_for_submission(
         self, submission_id: int, new_execution_log_data: TestsExecutionLogDTO
     ):
-        submission = self.__verify_and_get_submission(submission_id)
-        if submission.status in TERMINAL_SUBMISSION_STATUSES:
-            # Graded twice (a re-delivered job): keep the first result. A second execution log would
-            # break the one-log-per-submission relationship the result page reads.
-            raise HTTPException(
-                status_code=status.HTTP_409_CONFLICT,
-                detail=f"Submission {submission_id} was already graded: {submission.status}",
-            )
+        # Graded twice (a re-delivered job): keep the first result. A second execution log would break
+        # the one-log-per-submission relationship the result page reads. Nothing is saved until the
+        # last line, so a result is never left half saved either.
+        submission = self.__verify_and_lock_ungraded_submission(submission_id)
         test_execution_log, submission = self.tests_repo.save_tests_execution_log_for_submission(
             new_execution_log_data, submission
         )
@@ -492,16 +505,25 @@ class SubmissionsService:
 
         # Dates are stored as naive UTC.
         now = datetime.now(timezone.utc).replace(tzinfo=None)
-        stuck = self.submissions_repo.get_stuck_submissions(
+        stuck_ids = self.submissions_repo.get_stuck_submission_ids(
             untouched_since=now - STUCK_AFTER, created_since=now - LOOK_BACK
         )
         result = RequeueStuckSubmissionsResponseDTO()
-        for submission in stuck:
+        for submission_id in stuck_ids:
+            submission = self.submissions_repo.lock_by_id(submission_id, skip_locked=True)
+            if (
+                submission is None
+                or submission.status in TERMINAL_SUBMISSION_STATUSES
+                or submission.last_updated >= now - STUCK_AFTER
+            ):
+                # Its result arrived meanwhile, or is being saved right now.
+                self.submissions_repo.db_session.rollback()
+                continue
             if submission.date_created < now - GIVE_UP_AFTER:
                 self.__give_up_on_submission(submission)
-                result.given_up.append(submission.id)
+                result.given_up.append(submission_id)
             elif self.__post_submission_to_queue(submission):
-                result.requeued.append(submission.id)
+                result.requeued.append(submission_id)
         if result.requeued or result.given_up:
             logging.warning(
                 f"Stuck-submission sweep: requeued {result.requeued}, gave up on {result.given_up}"
