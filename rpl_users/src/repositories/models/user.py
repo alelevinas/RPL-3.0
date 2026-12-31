@@ -13,6 +13,10 @@ from sqlalchemy.orm import Mapped, mapped_column, relationship
 from .base_model import Base, AutoDateTime, IntPK, Str
 
 
+USERNAME_PATTERN = r"^[a-zA-Z0-9_-]{3,}$"
+EMAIL_PATTERN = r"^[a-zA-Z0-9_!#$%&’*+/=?`{|}~^.-]+@[a-zA-Z0-9.-]+$"
+
+
 class User(Base):
     __tablename__ = "users"
 
@@ -36,12 +40,12 @@ class User(Base):
 
     @validates("username")
     def validate_username(self, key, username):
-        if not re.match(r"^[a-zA-Z0-9_-]{3,}$", username):
+        if not re.match(USERNAME_PATTERN, username):
             raise ValueError("Invalid username")
         return username
 
     @validates("email")
     def validate_email(self, key, email):
-        if not re.match(r"^[a-zA-Z0-9_!#$%&’*+/=?`{|}~^.-]+@[a-zA-Z0-9.-]+$", email):
+        if not re.match(EMAIL_PATTERN, email):
             raise ValueError("Invalid email")
         return email

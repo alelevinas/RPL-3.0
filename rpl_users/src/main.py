@@ -8,6 +8,7 @@ from datetime import timezone
 from fastapi import FastAPI, HTTPException, Request, status
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, RedirectResponse
+from shared.db_errors import add_data_error_handler
 from shared.dtos import ErrorResponseDTO
 from shared.logger import setup_logger
 
@@ -37,6 +38,8 @@ async def global_exception_handler(request: Request, exc: Exception):
         status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
         content=error.model_dump(mode="json")
     )
+
+add_data_error_handler(app)
 
 @app.on_event("startup")
 async def startup_event():

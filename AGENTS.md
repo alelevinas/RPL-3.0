@@ -58,8 +58,8 @@ starts everything in Docker; rebuild the image after each change, because it doe
 
 ```bash
 pip install -r base_requirements.txt -r rpl_activities/extra_requirements.txt -r rpl_users/extra_requirements.txt
-python -m pytest rpl_activities     # 102 tests in December 2026
-python -m pytest rpl_users          # 100; can run at the same time as the other
+python -m pytest rpl_activities     # 119 tests in December 2026
+python -m pytest rpl_users          # 104; can run at the same time as the other
 python -m pytest rpl_activities -k unit_tests
 ```
 
@@ -72,6 +72,8 @@ python -m pytest rpl_activities -k unit_tests
   someone from another course. Hiding a button in the web app protects nothing.
 - **SQLite hides transaction bugs.** In MySQL a session with an open transaction doesn't see what others
   commit. For streams, polling or locking, also run the suite on MySQL: see [TESTING.md](TESTING.md).
+- **SQLite has no length limits.** A value that doesn't fit in its column fails only on MySQL. Both APIs
+  answer 413 with a message in Spanish that the web app shows: `shared/db_errors.py`.
 - No workflow runs these tests on a pull request, so run them yourself and write the result in the PR.
 
 ## Database changes

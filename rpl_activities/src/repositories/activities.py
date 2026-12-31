@@ -161,21 +161,6 @@ class ActivitiesRepository(BaseRepository):
     def update_activity(
         self, course_id: int, activity: Activity, new_activity_data: ActivityUpdateRequestDTO
     ) -> Activity:
-        if new_activity_data.starting_files:
-            compressed_rplfile_bytes = tar_utils.compress_uploadfiles_to_tar_gz(
-                new_activity_data.starting_files
-            )
-            if new_activity_data.name:
-                truncated_act_name = new_activity_data.name.strip()[:MAX_ACTIVITY_NAME_LEN_FOR_TAR]
-            else:
-                truncated_act_name = activity.name.strip()[:MAX_ACTIVITY_NAME_LEN_FOR_TAR]
-            self.rplfiles_repo.update_rplfile(
-                rplfile_id=activity.starting_rplfile_id,
-                file_name=f"{datetime.today().strftime('%Y-%m-%d')}__{course_id}__ACT__{truncated_act_name}.tar.gz",
-                file_type=aux_models.RPLFileType.GZIP,
-                data=compressed_rplfile_bytes,
-            )
-
         for field, new_value in new_activity_data:
             if new_value is not None:
                 if field == "language":
@@ -184,8 +169,19 @@ class ActivitiesRepository(BaseRepository):
                     continue
                 else:
                     setattr(activity, field, new_value)
-
         activity.last_updated = datetime.now(timezone.utc)
+        # Saving the files commits, so the database has to accept the other fields first. Otherwise an
+        # edit that it refuses would still replace the files.
+        self.db_session.flush()
+
+        if new_activity_data.starting_files:
+            truncated_act_name = activity.name.strip()[:MAX_ACTIVITY_NAME_LEN_FOR_TAR]
+            self.rplfiles_repo.update_rplfile(
+                rplfile_id=activity.starting_rplfile_id,
+                file_name=f"{datetime.today().strftime('%Y-%m-%d')}__{course_id}__ACT__{truncated_act_name}.tar.gz",
+                file_type=aux_models.RPLFileType.GZIP,
+                data=tar_utils.compress_uploadfiles_to_tar_gz(new_activity_data.starting_files),
+            )
 
         self.db_session.commit()
         self.db_session.refresh(activity)
