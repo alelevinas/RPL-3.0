@@ -120,6 +120,7 @@ class TestsService:
     ) -> ActivityResponseDTO:
         self._verify_permission_to_manage(current_course_user)
         activity = self._verify_and_get_activity(course_id, activity_id)
+        self.activities_repo.lock(activity)  # two suites would leave the activity without a way to edit them
         unit_test_suite = self.tests_repo.get_unit_test_suite_by_activity_id(activity.id)
         if unit_test_suite and unit_test_suite.test_rplfile.data.strip():
             raise HTTPException(

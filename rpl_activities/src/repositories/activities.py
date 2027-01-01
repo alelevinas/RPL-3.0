@@ -96,13 +96,27 @@ class ActivitiesRepository(BaseRepository):
 
     # ====================== MANAGING ====================== #
 
+    def lock(self, activity: Activity) -> None:
+        """Other requests that lock it wait until the next commit or rollback, and what is read from now on
+        includes what the previous one saved."""
+        activity_id = activity.id
+        self.db_session.commit()
+        self.db_session.execute(sa.select(Activity.id).where(Activity.id == activity_id).with_for_update())
+
     def delete_activity(self, activity: Activity):
         activity.deleted = True
         activity.last_updated = datetime.now(timezone.utc)
         self.db_session.commit()
 
     def create_activity(self, course_id: int, new_activity_data: ActivityCreationRequestDTO) -> Activity:
-        # Also protects from double clicks.
+        # A double click: the second request waits here for the first one. The commit is needed: in MySQL, a
+        # transaction that has already read something would not see the activity that the first one saved.
+        self.db_session.commit()
+        self.db_session.execute(
+            sa.select(ActivityCategory.id)
+            .where(ActivityCategory.id == new_activity_data.category_id)
+            .with_for_update()
+        )
         if self.get_activity_by_course_id_category_id_and_name(
             course_id, new_activity_data.category_id, new_activity_data.name
         ):
