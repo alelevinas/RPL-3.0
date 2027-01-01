@@ -248,6 +248,7 @@ class SubmissionsService:
             raise HTTPException(
                 status_code=status.HTTP_409_CONFLICT, detail="Only a successful submission can be definitive"
             )
+        self.submissions_repo.lock_all_of_author(submission)
         current_final = self.submissions_repo.get_final_submission_by_current_user_from_activity(
             activity_id, current_course_user
         )

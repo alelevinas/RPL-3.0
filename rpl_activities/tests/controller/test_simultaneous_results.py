@@ -2,17 +2,23 @@
 
 import threading
 from datetime import datetime, timedelta, timezone
+from types import SimpleNamespace
 
 import pytest
 import sqlalchemy as sa
 from fastapi import HTTPException, status
 from sqlalchemy.orm import Session
 
+from rpl_activities.src.dtos.activity_dtos import ActivityCreationRequestDTO, UnitTestSuiteCreationRequestDTO
 from rpl_activities.src.dtos.submission_dtos import TestsExecutionLogDTO, UpdateSubmissionStatusRequestDTO
+from rpl_activities.src.repositories.activities import ActivitiesRepository
 from rpl_activities.src.repositories.models import aux_models
+from rpl_activities.src.repositories.models.activity import Activity
 from rpl_activities.src.repositories.models.activity_submission import ActivitySubmission
 from rpl_activities.src.repositories.models.test_execution_log import TestsExecutionLog
+from rpl_activities.src.repositories.models.unit_test_suite import UnitTestSuite
 from rpl_activities.src.repositories.submissions import SubmissionsRepository
+from rpl_activities.src.services.activity_tests import TestsService
 from rpl_activities.src.services.submissions import SubmissionsService
 from rpl_activities.tests.conftest import DB_URL
 
@@ -182,3 +188,84 @@ def test_a_result_that_fails_halfway_leaves_nothing_saved(
 
     assert _count_logs(activities_api_dbsession) == 0
     assert _status(activities_api_dbsession, submission_id) == "PROCESSING"
+
+
+# ====================== DOUBLE CLICKS ====================== #
+
+
+def _at_the_same_time(new_session, actions):
+    """Runs each action(session) in its own thread. They start together, after reading something, because in
+    MySQL a transaction goes on seeing what was there at its first read. Returns their statuses."""
+    ready = threading.Barrier(len(actions))
+    outcomes = []
+
+    def run(action):
+        session = new_session()
+        session.execute(sa.select(Activity.id)).all()
+        ready.wait(10)
+        try:
+            action(session)
+            outcomes.append(200)
+        except HTTPException as e:
+            outcomes.append(e.status_code)
+        finally:
+            session.close()
+
+    threads = [threading.Thread(target=run, args=(action,)) for action in actions]
+    [t.start() for t in threads]
+    [t.join(30) for t in threads]
+    return sorted(outcomes)
+
+
+def _course_user(user_id):
+    return SimpleNamespace(user_id=user_id, has_authority=lambda _: True)
+
+
+@needs_mysql
+def test_unit_tests_created_twice_at_the_same_time(activities_api_dbsession, example_activity, new_session):
+    course_id, activity_id = example_activity.course_id, example_activity.id
+    activities_api_dbsession.commit()
+    data = UnitTestSuiteCreationRequestDTO(unit_tests_code="// tests")
+
+    def create(session):
+        TestsService(session).create_unit_test_suite_for_activity(
+            _course_user(1), course_id, activity_id, data
+        )
+
+    assert _at_the_same_time(new_session, [create] * 4) == [200, 409, 409, 409]
+    activities_api_dbsession.rollback()
+    assert activities_api_dbsession.execute(sa.select(sa.func.count(UnitTestSuite.id))).scalar_one() == 1
+
+
+@needs_mysql
+def test_an_activity_created_twice_at_the_same_time(activities_api_dbsession, example_activity, new_session):
+    course_id, category_id = example_activity.course_id, example_activity.category_id
+    activities_api_dbsession.commit()
+
+    def create(session):
+        ActivitiesRepository(session).create_activity(
+            course_id,
+            ActivityCreationRequestDTO(
+                name="Nueva", category_id=category_id, points=1, language="c", starting_files=[]
+            ),
+        )
+
+    assert _at_the_same_time(new_session, [create] * 4) == [200, 409, 409, 409]
+
+
+@needs_mysql
+def test_two_submissions_marked_as_definitive_at_the_same_time(
+    activities_api_dbsession, example_submission, example_failed_submission, new_session
+):
+    course_id, activity_id = example_submission.activity.course_id, example_submission.activity_id
+    user = _course_user(example_submission.user_id)
+    ids = [example_submission.id, example_failed_submission.id]
+    example_submission.status = example_failed_submission.status = aux_models.SubmissionStatus.SUCCESS
+    activities_api_dbsession.commit()
+
+    def mark(submission_id):
+        return lambda session: SubmissionsService(session).mark_submission_as_final_solution(
+            course_id, activity_id, submission_id, user
+        )
+
+    assert _at_the_same_time(new_session, [mark(ids[0]), mark(ids[1])]) == [200, 409]

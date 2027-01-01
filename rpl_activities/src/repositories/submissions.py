@@ -174,6 +174,18 @@ class SubmissionsRepository(BaseRepository):
             .one_or_none()
         )
 
+    def lock_all_of_author(self, submission: ActivitySubmission) -> None:
+        """Other requests that lock this student's submissions to the same activity wait until the next commit
+        or rollback, and what is read from now on includes what the previous one saved."""
+        first_id = self.db_session.execute(
+            sa.select(sa.func.min(ActivitySubmission.id)).where(
+                ActivitySubmission.activity_id == submission.activity_id,
+                ActivitySubmission.user_id == submission.user_id,
+            )
+        ).scalar_one()
+        self.db_session.commit()
+        self.lock_by_id(first_id)
+
     def __get_verified_submission_files_to_compress(
         self, extracted_starting_files: tar_utils.ExtractedFilesDict, submission_uploadfiles: list[UploadFile]
     ) -> dict[str, bytes]:
