@@ -1,4 +1,5 @@
 import json
+import signal
 from datetime import datetime, timezone
 from unittest.mock import AsyncMock, patch
 
@@ -6,6 +7,7 @@ from fastapi import status
 from fastapi.testclient import TestClient
 from sqlalchemy.orm import Session
 
+from rpl_activities.src.config import shutdown
 from rpl_activities.src.repositories.models import aux_models
 from rpl_activities.src.repositories.models.activity import Activity
 from rpl_activities.src.repositories.models.activity_submission import ActivitySubmission
@@ -335,3 +337,43 @@ def test_stream_holds_no_transaction_while_it_waits(
 
     assert _parse_sse(response.text)[-1]["event"] == "result"
     assert open_while_waiting == [False, False]
+
+
+# ─── The server stops ─────────────────────────────────────────────────────────
+
+
+def test_stream_ends_when_the_server_is_stopping(
+    activities_api_client: TestClient,
+    example_unit_test_suite: UnitTestSuite,
+    example_submission: ActivitySubmission,
+    admin_auth_headers: dict[str, str],
+):
+    """It ends without a result, a timeout or an error, and the web app connects again."""
+    with patch("rpl_activities.src.services.submissions.is_stopping", return_value=True), patch(
+        "rpl_activities.src.services.submissions._stream_sleep", new_callable=AsyncMock
+    ) as mock_sleep:
+        response = activities_api_client.get(
+            _stream_url(example_submission.activity.course_id, example_submission.id),
+            headers=admin_auth_headers,
+        )
+
+    assert [e["event"] for e in _parse_sse(response.text)] == ["status"]
+    mock_sleep.assert_not_called()
+
+
+def test_a_stop_signal_is_noticed_and_still_reaches_the_server():
+    received = []
+    before = {signum: signal.getsignal(signum) for signum in (signal.SIGTERM, signal.SIGINT)}
+    try:
+        signal.signal(signal.SIGTERM, lambda signum, frame: received.append(signum))
+        shutdown.notice_stop_signals()
+        assert not shutdown.is_stopping()
+
+        signal.raise_signal(signal.SIGTERM)
+
+        assert shutdown.is_stopping()
+        assert received == [signal.SIGTERM]
+    finally:
+        for signum, handler in before.items():
+            signal.signal(signum, handler)
+        shutdown._stopping.clear()
