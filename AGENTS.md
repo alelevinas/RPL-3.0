@@ -97,7 +97,8 @@ python -m pytest rpl_activities -k unit_tests
 - A user can have more than one `course_users` row in a course, in databases without the `uq_course_user`
   constraint. Go through `CourseUsersRepository`, which treats them as one enrolment.
 - The result stream (`GET .../submissions/{id}/stream`) stays open while a submission runs. It must not
-  hold a database connection while it waits, or a full classroom uses up the pool.
+  hold a database connection while it waits, or a full classroom uses up the pool. It ends when the server
+  is told to stop (`config/shutdown.py`), and the web app connects again.
 - `POST /submissions/requeueStuck` runs every few minutes and sends lost jobs again. A result can
   arrive twice, and a graded submission must not go back to `PROCESSING`.
 - Hints for failed submissions come from `shared/mistake_patterns.json`. An AI provider is used only if

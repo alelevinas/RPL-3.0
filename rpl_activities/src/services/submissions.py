@@ -6,6 +6,7 @@ from datetime import datetime, timedelta, timezone
 from typing import AsyncGenerator, Union
 from starlette.concurrency import run_in_threadpool
 from fastapi import HTTPException, status
+from rpl_activities.src.config.shutdown import is_stopping
 from rpl_activities.src.deps.auth import CurrentCourseUser, CurrentMainUser, StudentCourseUser
 from rpl_activities.src.deps.mq_sender import MQSender
 from rpl_activities.src.dtos.submission_dtos import (
@@ -466,6 +467,8 @@ class SubmissionsService:
                     # SSE comment line: keeps proxies (nginx cuts idle reads at 60s) from closing it.
                     last_sent = time.monotonic()
                     yield ": keep-alive\n\n"
+                if is_stopping():
+                    return  # The web app connects again, to another server or to this one once it's back.
                 await _stream_sleep(STREAM_POLL_INTERVAL_SECONDS)
             yield f"event: timeout\ndata: {json.dumps({'detail': 'Timed out waiting for result'})}\n\n"
 
